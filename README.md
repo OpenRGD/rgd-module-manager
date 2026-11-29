@@ -1,6 +1,6 @@
 # OpenRGD Module Manager
 
-**EXT-01C.1 · 0.1.0a1 · extraction candidate · read-only.** Intended repository: OpenRGD/rgd-module-manager (MIT). This subtree is staged temporarily in a draft Registry PR because organization-level repository creation is not available through the current connector. Transfer it to the dedicated repository before any cutover; do not merge this staging subtree into Registry main. No published package or deployed service.
+**EXT-01C.1 · 0.1.0a1 · extraction candidate · read-only.** Canonical implementation repository: OpenRGD/rgd-module-manager (MIT). Bootstrapped from [Registry extraction staging #9](https://github.com/OpenRGD/rgd-modules/pull/9). All 18 staged files were transferred byte-for-byte in the initial import commit. The bootstrap remains a review candidate; no published package or deployed service. See [transfer evidence](docs/BOOTSTRAP_PROVENANCE.md).
 
 The Manager is a host-side consumer of the OpenRGD distribution protocol. Core owns contracts, Registry owns release admission/catalog/trust and publication ledger, Manager owns local discovery, compatibility, resolution/lock, installation and lifecycle. Console, CLI and RGD-OS are clients, not parallel managers. No model/robot/actuator-specific logic in the Manager.
 

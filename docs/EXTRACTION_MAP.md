@@ -1,6 +1,6 @@
 # Extraction inventory — verified sources
 
-Date: 2026-11-29. Exact source commit pins in UPSTREAM_PINS.json. All three upstream repositories use MIT; preserve source attribution. The staging subtree contains only public candidate code, no device data, tokens, machine config or installed packages.
+Date: 2026-11-29. Exact source commit pins in UPSTREAM_PINS.json. All three upstream repositories use MIT; preserve source attribution. The staged and imported sources contain only public candidate code, no device data, tokens, machine config or installed packages.
 
 | Current source | Responsibility | Decision |
 |---|---|---|
@@ -18,6 +18,8 @@ Date: 2026-11-29. Exact source commit pins in UPSTREAM_PINS.json. All three upst
 
 Console main at b331dd32415eeda0d107676920a6dea91170cc4f still embeds Registry 0268b3748042d04fd3561553616388368881e04a in Dockerfile. Candidate Registry #8 preserves same legacy runtime source; preview client comes from #8 exact pin. Read adapter checks same catalog/status behavior against deployed-code baseline. No claims about actual current robot installation; no live host contact. Production installation path and installer remain in place.
 
-## Transfer protocol
+## Transfer and cutover protocol
 
-This branch is only staging. New repo must be explicitly created as public MIT (owner can choose private instead). Transfer the complete subtree to an independent Git history via git subtree split, or open a draft bootstrap PR in the new initialized repo from exact staged bytes. Preserve UPSTREAM_PINS.json and attribution. Verify all files and exact pin CI again. Do not merge staging to Registry main, remove upstream code or migrate Console before independent parity/cutover review.
+The dedicated public repository OpenRGD/rgd-module-manager has been initialized. Exact source import commit `4e26d464ff26f7bbce8da10c6c14c93e6ed51bfd` preserves all 18 file modes and Git blob IDs from staging commit `373356271d25cb96bf9c75dc2877a2124a879c6c`. See [bootstrap provenance](BOOTSTRAP_PROVENANCE.md). Subsequent documentation edits update the owner boundary without modifying the extracted implementation, tests or upstream pins.
+
+Review this bootstrap in the independent repository and rerun its CI. Do not merge the staging subtree into Registry main. Do not delete original Registry code, change the Console image/pin or migrate any robot before independent parity and explicit cutover approval. The Registry remains authoritative for publication and existing legacy installs until the reviewed host-side migration. No production authority is granted by this import.
