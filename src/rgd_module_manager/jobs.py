@@ -28,6 +28,10 @@ CREATE TABLE jobs (job_id TEXT PRIMARY KEY, plan_sha256 TEXT NOT NULL UNIQUE,
  plan_raw BLOB NOT NULL, policy_raw BLOB NOT NULL, request_raw BLOB NOT NULL);
 CREATE TABLE events (seq INTEGER PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(job_id),
  state TEXT NOT NULL, reason TEXT NOT NULL, receipt_raw BLOB);
+CREATE TABLE lifecycle_events (seq INTEGER PRIMARY KEY, kind TEXT NOT NULL,
+ policy_raw BLOB NOT NULL, run_id TEXT);
+CREATE TRIGGER lifecycle_no_update BEFORE UPDATE ON lifecycle_events BEGIN SELECT RAISE(ABORT,'append only'); END;
+CREATE TRIGGER lifecycle_no_delete BEFORE DELETE ON lifecycle_events BEGIN SELECT RAISE(ABORT,'append only'); END;
 CREATE TRIGGER scope_no_update BEFORE UPDATE ON scope BEGIN SELECT RAISE(ABORT,'immutable scope'); END;
 CREATE TRIGGER scope_no_delete BEFORE DELETE ON scope BEGIN SELECT RAISE(ABORT,'immutable scope'); END;
 CREATE TRIGGER jobs_no_update BEFORE UPDATE ON jobs BEGIN SELECT RAISE(ABORT,'immutable job'); END;
@@ -123,7 +127,7 @@ class JobJournal:
         scope=db.execute("SELECT * FROM scope LIMIT 2").fetchall()
         need(len(scope)==1 and scope[0]["singleton"]==1 and scope[0]["prefix_sha256"]==inst.prefix_digest(self.root),"JOB_SCOPE_MISMATCH")
         triggers={r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
-        need({"scope_no_update","scope_no_delete","jobs_no_update","jobs_no_delete","events_no_update","events_no_delete"}<=triggers,"JOB_JOURNAL_SCHEMA")
+        need({"scope_no_update","scope_no_delete","jobs_no_update","jobs_no_delete","events_no_update","events_no_delete","lifecycle_no_update","lifecycle_no_delete"}<=triggers,"JOB_JOURNAL_SCHEMA")
         jobs={r["job_id"]:r for r in db.execute("SELECT * FROM jobs LIMIT ?",(MAX_JOBS+1,))}
         need(len(jobs)<=MAX_JOBS,"JOB_LIMIT")
         for jid,j in jobs.items():
