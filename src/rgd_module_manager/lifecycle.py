@@ -20,7 +20,7 @@ from .jobs import JobError,need,valid_id
 POLICY="openrgd.passive-lifecycle-policy.v0.1-candidate"
 ADAPTER_ID=re.compile(r"[a-z][a-z0-9]*(?:\.[a-z][a-z0-9-]*){2,}")
 LIMIT=1024
-ACTIVE={"INTENT","STARTED"}
+ACTIVE={"INTENT","STARTED","STOP_REQUESTED"}
 HEALTH={"healthy","degraded","unhealthy","unknown"}
 
 def policy(raw):
@@ -80,15 +80,18 @@ class Lifecycle:
                 need(not any(x["kind"] in ACTIVE for x in runs.values()) and rid not in seen
                      and enabled.get(k)==e["policy_raw"] and p["allow_start"],"LIFECYCLE_TRANSITION_INVALID")
                 seen.add(rid);runs[k]=e
-            elif kind in ("STARTED","EXITED_OK","EXITED_ERROR"):
+            elif kind in ("STARTED","STOP_REQUESTED","EXITED_OK","EXITED_ERROR","EXITED_STOPPED"):
+                allowed={"STARTED":{"INTENT"},"STOP_REQUESTED":{"STARTED"},
+                         "EXITED_OK":{"STARTED"},"EXITED_ERROR":{"STARTED","STOP_REQUESTED"},
+                         "EXITED_STOPPED":{"STOP_REQUESTED"}}
                 need(active and prev["run_id"]==rid and prev["policy_raw"]==e["policy_raw"]
-                     and prev["kind"]==("INTENT" if kind=="STARTED" else "STARTED"),"LIFECYCLE_TRANSITION_INVALID")
+                     and prev["kind"] in allowed[kind],"LIFECYCLE_TRANSITION_INVALID")
                 runs[k]=e
             else:raise JobError("LIFECYCLE_HISTORY_INVALID")
         return enabled,runs,seq
 
     def _append(self,db,seq,kind,raw,rid=None):
-        # Reserve two slots for STARTED and terminal exit while intent exists.
+        # Reserve capacity before INTENT for STARTED, STOP_REQUESTED and exit.
         need(seq<LIMIT,"LIFECYCLE_LIMIT")
         db.execute("INSERT INTO lifecycle_events VALUES (?,?,?,?)",(seq+1,kind,raw,rid))
         self._audit(db)
@@ -135,7 +138,7 @@ class Lifecycle:
                      "LIFECYCLE_START_DENIED")
                 need(self._child is None and not any(x["kind"] in ACTIVE for x in runs.values()),
                      "LIFECYCLE_RECOVERY_OR_STOP_REQUIRED")
-                need(seq+3<=LIMIT,"LIFECYCLE_LIMIT")
+                need(seq+4<=LIMIT,"LIFECYCLE_LIMIT")
                 rid=uuid.uuid4().hex
                 self._append(db,seq,"INTENT",raw,rid)
             # If process dies here or the callback fails, persistent INTENT
@@ -158,8 +161,10 @@ class Lifecycle:
         with self.journal._db(True) as db:
             _,runs,seq=self._audit(db)
             e=runs.get(k)
-            need(e is not None and e["kind"]=="STARTED" and e["run_id"]==rid,"LIFECYCLE_RECOVERY_REQUIRED")
-            self._append(db,seq,"EXITED_OK" if rc==0 else "EXITED_ERROR",raw,rid)
+            need(e is not None and e["kind"] in ("STARTED","STOP_REQUESTED") and e["run_id"]==rid,"LIFECYCLE_RECOVERY_REQUIRED")
+            outcome=("EXITED_STOPPED" if e["kind"]=="STOP_REQUESTED" and rc in (0,-signal.SIGTERM)
+                     else "EXITED_OK" if e["kind"]=="STARTED" and rc==0 else "EXITED_ERROR")
+            self._append(db,seq,outcome,raw,rid)
         if self._pidfd is not None:os.close(self._pidfd)
         self._child=self._pidfd=self._run=self._adapter=None
         return True
@@ -176,6 +181,13 @@ class Lifecycle:
             need(self._child is not None and self._run[1]==run_id and self._pidfd is not None,
                  "LIFECYCLE_OWNED_CHILD_REQUIRED")
             if self._observe_exit_locked():return "EXITED"
+            k,rid,raw=self._run
+            with self.journal._db(True) as db:
+                _,runs,seq=self._audit(db)
+                e=runs.get(k)
+                need(e is not None and e["run_id"]==rid and e["kind"] in ("STARTED","STOP_REQUESTED"),
+                     "LIFECYCLE_RECOVERY_REQUIRED")
+                if e["kind"]=="STARTED":self._append(db,seq,"STOP_REQUESTED",raw,rid)
             try:signal.pidfd_send_signal(self._pidfd,signal.SIGTERM)
             except ProcessLookupError:pass
             try:self._child.wait(timeout=timeout)
@@ -203,24 +215,26 @@ class Lifecycle:
         if run is not None:
             rid=run["run_id"]
             if run["kind"] in ACTIVE:
-                if self._run is None or self._run[:2]!=(k,rid) or run["kind"]!="STARTED":
+                if self._run is None or self._run[:2]!=(k,rid) or run["kind"] not in ("STARTED","STOP_REQUESTED"):
                     recovery=True
                 else:
                     rc=self._child.poll()
-                    execution="running" if rc is None else ("stopped" if rc==0 else "failed")
-                    if rc is None and probe and bound:
+                    execution=("stopping" if run["kind"]=="STOP_REQUESTED" else "running") if rc is None else (
+                        "stopped" if rc==0 or (run["kind"]=="STOP_REQUESTED" and rc==-signal.SIGTERM) else "failed")
+                    if execution=="running" and probe and bound:
                         # Trusted probe result for this observation only.
                         try:
                             h=self._adapter.probe(self._child)
                             if type(h) is str and h in HEALTH and self._child.poll() is None:health=h
                         except Exception:health="unknown"
-            else:execution="stopped" if run["kind"]=="EXITED_OK" else "failed"
+            else:execution="stopped" if run["kind"] in ("EXITED_OK","EXITED_STOPPED") else "failed"
         return {"schema_version":"openrgd.local-lifecycle-status.v0.1-candidate",
                 "module_id":module_id,"module_version":module_version,"compatibility":"unknown",
                 "installation":state,"integrity":integrity,"activation":activation,
                 "execution":execution,"health":health,"run_id":rid,
+                "execution_scope":"TRUSTED_PASSIVE_ADAPTER_DIRECT_CHILD","provider_binary_execution_verified":False,
                 "recovery_required":recovery,
-                "operational_status":"SCOPED_HEALTHY" if (state,integrity,activation,execution,health)==
+                "operational_status":"SCOPED_ADAPTER_HEALTHY" if (state,integrity,activation,execution,health)==
                     ("present","verified_local","enabled","running","healthy") else "NOT_ESTABLISHED",
                 "auto_start":False,"physical_operation_verified":False,"actuation_enabled":False,
                 "grants_authority":False}
