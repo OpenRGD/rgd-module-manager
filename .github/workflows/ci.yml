@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: 0ba7a5553d42d2f93913b11cd8a6d54daae7e2a7
+          ref: 279cbdf187c7711d0d6843aef8eb7a225bda14b7
           path: .upstream/core
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

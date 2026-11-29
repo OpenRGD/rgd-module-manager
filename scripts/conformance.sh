@@ -6,7 +6,7 @@ core="$upstream/core/contracts"
 old="$upstream/registry_legacy"
 registry="$upstream/registry_preview"
 console="$upstream/console/services/module-agent"
-shared="$core/module-publication/v0.1.0:$core/release-ledger/v0.1.0:$core/release-admission/v0.1.0"
+shared="$core/module-publication/v0.1.0:$core/release-ledger/v0.1.0:$core/release-admission/v0.1.0:$core/module-planning/v0.1.0"
 export PYTHONDONTWRITEBYTECODE=1
 python "$root/scripts/verify_pins.py" "$upstream"
 # Legacy uses the actual deployed-code pin and Console source; fixture helper
@@ -19,3 +19,11 @@ PYTHONPATH="$root/src:$shared" python "$root/tests/test_preview_isolation.py"
 full="$root/src:$shared:$core/publication-trust/v0.1.0:$core/build-provenance/v0.1.0:$registry:$registry/tests_trust:$registry/tests_ledger:$registry/tests_admission"
 PYTHONPATH="$full" python "$root/tests/run_preview_conformance.py"
 PYTHONPATH="$full" python -O "$root/tests/run_preview_conformance.py"
+
+# Common discovery, consumer-only planning and actual TUF graph inputs.
+PYTHONPATH="$root/src:$shared:$old:$registry/tests" python "$root/tests/test_planning_legacy.py"
+PYTHONPATH="$root/src:$shared:$old:$registry/tests" python -O "$root/tests/test_planning_legacy.py"
+PYTHONPATH="$root/src:$shared" python "$root/tests/test_planning_isolation.py"
+PYTHONPATH="$full" python "$root/tests/run_planning_conformance.py"
+PYTHONPATH="$full" python -O "$root/tests/run_planning_conformance.py"
+PYTHONPATH="$shared" python "$core/module-planning/v0.1.0/conformance.py"
