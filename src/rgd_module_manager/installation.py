@@ -154,7 +154,9 @@ def remove_build_dir(path):
 def sync_stage(stage):
     # Fsync regular files and directory entries bottom-up. No symlink/special
     # file traversal. Private stable staging root, local filesystem required.
-    for current,dirs,files in os.walk(stage,topdown=False,followlinks=False):
+    def fail_walk(error):
+        raise error
+    for current,dirs,files in os.walk(stage,topdown=False,followlinks=False,onerror=fail_walk):
         path=Path(current)
         for name in dirs:
             require(stat.S_ISDIR((path/name).lstat().st_mode),"UNSAFE_STAGE_ENTRY")
@@ -235,6 +237,7 @@ class InstallationEngine:
     def _stage(self,item,stage,plan_raw,mode):
         src=stage/"source"
         native._fetch_pinned(item,src)
+        private_dir(src)
         # Reject symlinks/unsafe files before interpreting metadata or building.
         remove_build_dir(src/".git")
         require(not exists(src/"target"),"PREEXISTING_BUILD_OUTPUT")
@@ -323,6 +326,60 @@ class InstallationEngine:
         for p in (self.root,final.parent.parent,final.parent):
             if exists(p):private_dir(p)
         result=native.inspect_at(item,final)
+        if exists(final) and not final.is_dir():result={"status":"tampered"}
         return {"module_id":module_id,"module_version":module_version,
                 "state":result["status"],"binary_sha256":result.get("binary_sha256"),
                 "runtime_evaluated":False,"grants_authority":False}
+
+    def receipt(self,module_id,module_version):
+        """Read durable local sidecars after a successful commit or lost ACK.
+
+        Recheck exact descriptor, layout, source/binary and metadata commitments.
+        Legacy installations without sidecars are not reclassified. Sidecars
+        are local evidence, not signatures or proof against a privileged writer.
+        """
+        item=self._descriptor(module_id,module_version)
+        final=native._install_location(item,self.root)
+        try:
+            for p in (self.root,final.parent.parent,final.parent,final):private_dir(p)
+            def read(path):
+                p=final/path
+                st=p.lstat()
+                require(stat.S_ISREG(st.st_mode) and st.st_size<=65536,"INSTALL_RECEIPT_INVALID")
+                with p.open("rb") as f:raw=f.read(65537)
+                require(len(raw)<=65536,"INSTALL_RECEIPT_INVALID")
+                return raw
+            plan_raw=read("manager-plan.json")
+            plan=parse(plan_raw)
+            receipt=shape(read("manager-receipt.json"),("schema_version","module_id","module_version","mode",
+                "plan_sha256","descriptor_sha256","source_commit","source_tree_sha256","binary_sha256",
+                "installed_metadata_sha256","local_installation_state","local_installation_committed",
+                "publisher_verified","build_provenance_verified","publication_committed","runtime_evaluated",
+                "actuation_enabled","grants_authority"),RECEIPT)
+            require(type(plan) is dict and plan.get("schema_version")==PLAN and
+                    plan.get("grants_authority") is False,"INSTALL_RECEIPT_INVALID")
+            descriptor_sha=digest(encode_proposal(item))
+            require((receipt["module_id"],receipt["module_version"])==(module_id,module_version)
+                and (plan["module_id"],plan["module_version"])==(module_id,module_version)
+                and receipt["plan_sha256"]==digest(plan_raw)
+                and receipt["descriptor_sha256"]==plan["descriptor_sha256"]==descriptor_sha
+                and receipt["source_commit"]==plan["source_commit"]==item["source"]["commit_sha"]
+                and receipt["mode"]==plan["mode"] and plan["mode"] in MODES
+                and plan["prefix_sha256"]==prefix_digest(self.root)
+                and receipt["local_installation_committed"] is True
+                and all(receipt[k] is False for k in ("publisher_verified","build_provenance_verified",
+                    "publication_committed","runtime_evaluated","actuation_enabled")),
+                "INSTALL_RECEIPT_INVALID")
+            metadata_raw=read("installed.json")
+            meta=parse(metadata_raw)
+            actual=native.inspect_at(item,final)
+            state="ready" if plan["mode"]=="build" else "source_only"
+            require(receipt["installed_metadata_sha256"]==digest(metadata_raw)
+                and receipt["source_tree_sha256"]==meta["source_tree_sha256"]
+                and receipt["binary_sha256"]==meta["binary_sha256"]==actual.get("binary_sha256")
+                and receipt["local_installation_state"]==meta["status"]==actual["status"]==state,
+                "INSTALL_RECEIPT_INVALID")
+            return receipt
+        except InstallError:raise
+        except (native.RegistryError,OSError,ValueError,TypeError,KeyError) as e:
+            raise InstallError("INSTALL_RECEIPT_UNAVAILABLE_OR_INVALID") from e
