@@ -6,7 +6,7 @@ core="$upstream/core/contracts"
 old="$upstream/registry_legacy"
 registry="$upstream/registry_preview"
 console="$upstream/console/services/module-agent"
-shared="$core/module-publication/v0.1.0:$core/release-ledger/v0.1.0:$core/release-admission/v0.1.0:$core/module-planning/v0.1.0"
+shared="$core/module-publication/v0.1.0:$core/release-ledger/v0.1.0:$core/release-admission/v0.1.0:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0"
 export PYTHONDONTWRITEBYTECODE=1
 python "$root/scripts/verify_pins.py" "$upstream"
 # Legacy uses the actual deployed-code pin and Console source; fixture helper
@@ -37,3 +37,8 @@ PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python "$root/te
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root/tests/test_jobs.py"
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python "$root/tests/test_lifecycle.py"
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root/tests/test_lifecycle.py"
+
+# Actual local service and consumer; no mutation API.
+PYTHONPATH="$old:$full:$root/tests:$registry/tests" python "$root/tests/test_service.py"
+PYTHONPATH="$old:$full:$root/tests:$registry/tests" python -O "$root/tests/test_service.py"
+PYTHONPATH="$shared" python "$core/manager-service/v0.1.0/conformance.py"
