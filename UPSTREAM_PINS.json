@@ -32,9 +32,16 @@
       "git_blob_sha1": "1de922009e1bcbb058c9483c29cc1ee4b1e4c800",
       "target": "src/rgd_module_manager/legacy.py",
       "scope": "safe_public_status and catalog projection only"
+    },
+    {
+      "source": "registry_legacy:rgd_registry/core.py",
+      "git_blob_sha1": "20f8595d6326e3630ea1b6a5fccf0372aa0d9d1e",
+      "target": "src/rgd_module_manager/native_legacy.py",
+      "scope": "ten exact native helper functions and explicit-path status verifier body; checked by tests"
     }
   ],
   "maturity": "candidate",
   "install_enabled": false,
-  "activation_enabled": false
+  "activation_enabled": false,
+  "legacy_install_candidate": "explicit_local_policy_only"
 }

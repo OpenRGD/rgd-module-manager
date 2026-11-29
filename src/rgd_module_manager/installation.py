@@ -141,7 +141,7 @@ def inspect_parents(root,item,*,create=False):
         elif exists(path):private_dir(path)
     final=parent/item["version"]
     require_absent(final)
-    if exists(parent):
+    if create and exists(parent):
         require(not any(p.name.startswith(STAGE_PREFIX) for p in parent.iterdir()),
                 "INSTALL_RECOVERY_REQUIRED")
     return final
