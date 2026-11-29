@@ -14,6 +14,7 @@ import subprocess
 import uuid
 
 from proposal import digest,encode_proposal
+from planning_contract import checked
 from . import installation as inst
 from .jobs import JobError,need,valid_id
 
@@ -55,11 +56,15 @@ class Lifecycle:
     def __init__(self,journal):
         self.journal=journal
         self.engine=journal.engine
+        self._owner_pid=os.getpid()
         self._child=None
         self._pidfd=None
         self._run=None
         self._adapter=None
         with journal._db() as db:self._audit(db)
+
+    def _owner(self):
+        need(os.getpid()==self._owner_pid,"LIFECYCLE_SUPERVISOR_OWNER_REQUIRED")
 
     def _audit(self,db):
         self.journal._audit(db)
@@ -105,6 +110,7 @@ class Lifecycle:
         return p
 
     def enable(self,raw,*,confirm):
+        self._owner()
         need(confirm==confirmation("ENABLE",raw),"LIFECYCLE_CONFIRMATION_REQUIRED")
         with self.journal._coordinator(),inst.writer_lock(self.engine.root),self.journal._db(True) as db:
             p=self._bound(raw)
@@ -115,6 +121,7 @@ class Lifecycle:
         return self.status(*key(p))
 
     def disable(self,raw,*,confirm):
+        self._owner()
         p=policy(raw)
         need(confirm==confirmation("DISABLE",raw),"LIFECYCLE_CONFIRMATION_REQUIRED")
         with self.journal._coordinator(),self.journal._db(True) as db:
@@ -126,6 +133,7 @@ class Lifecycle:
 
     def start(self,raw,*,adapter,confirm):
         """Explicit supervised start using separately reviewed trusted adapter."""
+        self._owner()
         need(confirm==confirmation("START",raw),"LIFECYCLE_CONFIRMATION_REQUIRED")
         need(isinstance(adapter,PassiveAdapter) and callable(adapter.launch) and callable(adapter.probe),
              "PASSIVE_ADAPTER_REQUIRED")
@@ -171,10 +179,12 @@ class Lifecycle:
 
     def reap(self):
         """Explicitly persist known exit; never restart."""
+        self._owner()
         with self.journal._coordinator():return self._observe_exit_locked()
 
     def stop(self,run_id,*,timeout=5):
         """Only the original direct child; no PID reuse or process-tree claim."""
+        self._owner()
         valid_id(run_id)
         need(type(timeout) is int and 1<=timeout<=30,"LIFECYCLE_TIMEOUT_INVALID")
         with self.journal._coordinator():
@@ -201,6 +211,15 @@ class Lifecycle:
         No cached positive health. Probe only the owned child with explicit
         caller request. A restarted supervisor never adopts a stored PID.
         """
+        self._owner()
+        if probe:
+            # Serialize a positive current probe against cooperative local
+            # writes and re-check the installation under the installer lock.
+            with self.journal._coordinator(),inst.writer_lock(self.engine.root):
+                return self._status(module_id,module_version,probe=True)
+        return self._status(module_id,module_version,probe=False)
+
+    def _status(self,module_id,module_version,*,probe):
         k=inst.exact_key(module_id,module_version)
         with self.journal._db() as db:enabled,runs,_=self._audit(db)
         local=self.engine.status(*k)
@@ -228,10 +247,11 @@ class Lifecycle:
                             if type(h) is str and h in HEALTH and self._child.poll() is None:health=h
                         except Exception:health="unknown"
             else:execution="stopped" if run["kind"] in ("EXITED_OK","EXITED_STOPPED") else "failed"
+        axes=checked("LocalStatus",{"compatibility":"unknown","installation":state,
+            "integrity":integrity,"activation":activation,"execution":execution,"health":health,
+            "binary_sha256":local["binary_sha256"]})
         return {"schema_version":"openrgd.local-lifecycle-status.v0.1-candidate",
-                "module_id":module_id,"module_version":module_version,"compatibility":"unknown",
-                "installation":state,"integrity":integrity,"activation":activation,
-                "execution":execution,"health":health,"run_id":rid,
+                "module_id":module_id,"module_version":module_version,**axes,"run_id":rid,
                 "execution_scope":"TRUSTED_PASSIVE_ADAPTER_DIRECT_CHILD","provider_binary_execution_verified":False,
                 "recovery_required":recovery,
                 "operational_status":"SCOPED_ADAPTER_HEALTHY" if (state,integrity,activation,execution,health)==
