@@ -1,6 +1,6 @@
 # OpenRGD Module Manager
 
-**EXT-01C.3 · 0.1.0a1 · legacy installation candidate.** Canonical implementation repository: OpenRGD/rgd-module-manager (MIT). Bootstrapped from [Registry extraction staging #9](https://github.com/OpenRGD/rgd-modules/pull/9). All 18 staged files were transferred byte-for-byte in the initial import commit. The bootstrap remains a review candidate; no published package or deployed service. See [transfer evidence](docs/BOOTSTRAP_PROVENANCE.md).
+**EXT-01C.4 · 0.1.0a1 · local job and lifecycle candidate.** Canonical implementation repository: OpenRGD/rgd-module-manager (MIT). Bootstrapped from [Registry extraction staging #9](https://github.com/OpenRGD/rgd-modules/pull/9). All 18 staged files were transferred byte-for-byte in the initial import commit. The bootstrap remains a review candidate; no published package or deployed service. See [transfer evidence](docs/BOOTSTRAP_PROVENANCE.md).
 
 The Manager is a host-side consumer of the OpenRGD distribution protocol. Core owns contracts, Registry owns release admission/catalog/trust and publication ledger, Manager owns local discovery, compatibility, resolution/lock, installation and lifecycle. Console, CLI and RGD-OS are clients, not parallel managers. No model/robot/actuator-specific logic in the Manager.
 
@@ -12,6 +12,8 @@ Implemented:
 - Common discovery, exact dependency graph and deterministic Deployment Lock: [EXT-01C.2 planning API](docs/PLANNING.md). No installation authority or automatic fallback.
 
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
+
+- Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.
 
 No new catalog. No vendoring of Core schemas. Transitional pinned checkouts are required (see UPSTREAM_PINS.json); not a standalone distributable wheel with all contract dependencies yet. No automatic upstream download by this package. Source provenance and extracted blob pin verified in CI.
 

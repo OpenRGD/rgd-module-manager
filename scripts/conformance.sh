@@ -31,3 +31,9 @@ PYTHONPATH="$shared" python "$core/module-planning/v0.1.0/conformance.py"
 # Legacy installation candidate (actual filesystem, synthetic fetch/build).
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python "$root/tests/test_installation.py"
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root/tests/test_installation.py"
+
+# Durable local job and passive lifecycle candidates.
+PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python "$root/tests/test_jobs.py"
+PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root/tests/test_jobs.py"
+PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python "$root/tests/test_lifecycle.py"
+PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root/tests/test_lifecycle.py"
