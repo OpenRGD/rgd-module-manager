@@ -1,0 +1,47 @@
+{
+  "schema_version": "openrgd.manager-extraction-pins.v0.1-candidate",
+  "sources": {
+    "core": {
+      "repository": "OpenRGD/openrgd",
+      "commit": "b06d556291883006d530590a12663059c510184e"
+    },
+    "registry_preview": {
+      "repository": "OpenRGD/rgd-modules",
+      "commit": "5cc9c83b5b496b570124407df4a16655348eb5c6"
+    },
+    "registry_legacy": {
+      "repository": "OpenRGD/rgd-modules",
+      "commit": "0268b3748042d04fd3561553616388368881e04a"
+    },
+    "console": {
+      "repository": "OpenRGD/rgd-console",
+      "commit": "b331dd32415eeda0d107676920a6dea91170cc4f"
+    }
+  },
+  "extracted_files": [
+    {
+      "source": "registry_preview:tools/catalog_preview_client.py",
+      "target": "src/rgd_module_manager/preview_client.py",
+      "git_blob_sha1": "c9907ab2dbd670cb212f57f9a4951d5fb6aa05b9",
+      "mode": "BYTE_EXACT"
+    }
+  ],
+  "adapted_files": [
+    {
+      "source": "console:services/module-agent/server.py",
+      "git_blob_sha1": "1de922009e1bcbb058c9483c29cc1ee4b1e4c800",
+      "target": "src/rgd_module_manager/legacy.py",
+      "scope": "safe_public_status and catalog projection only"
+    },
+    {
+      "source": "registry_legacy:rgd_registry/core.py",
+      "git_blob_sha1": "20f8595d6326e3630ea1b6a5fccf0372aa0d9d1e",
+      "target": "src/rgd_module_manager/native_legacy.py",
+      "scope": "ten exact native helper functions and explicit-path status verifier body; checked by tests"
+    }
+  ],
+  "maturity": "candidate",
+  "install_enabled": false,
+  "activation_enabled": false,
+  "legacy_install_candidate": "explicit_local_policy_only"
+}
