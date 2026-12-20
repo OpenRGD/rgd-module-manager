@@ -38,6 +38,12 @@ PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python "$root/tests/test_lifecycle.py"
 PYTHONPATH="$root/src:$shared:$old:$registry/tests:$root/tests" python -O "$root/tests/test_lifecycle.py"
 
+# Exercise the integrated catalog independently of the deployed legacy checkout.
+for mode in -B -BO; do
+    REGISTRY_UNDER_TEST="$registry" PYTHONPATH="$root/src:$shared:$registry" \
+        python "$mode" "$root/tests/test_consolidated_registry.py"
+done
+
 # Actual local service and consumer; no mutation API.
 PYTHONPATH="$old:$full:$root/tests:$registry/tests" python "$root/tests/test_service.py"
 PYTHONPATH="$old:$full:$root/tests:$registry/tests" python -O "$root/tests/test_service.py"

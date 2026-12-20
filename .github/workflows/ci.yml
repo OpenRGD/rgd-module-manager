@@ -8,7 +8,9 @@ permissions:
 jobs:
   extraction:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -21,13 +23,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: 9c313230fd16ab660f5d191d2379494cd1f706fc
+          ref: b06d556291883006d530590a12663059c510184e
           path: .upstream/core
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: 30e01acb9346ec8fe754607346fcf757d86eed39
+          ref: 5cc9c83b5b496b570124407df4a16655348eb5c6
           path: .upstream/registry_preview
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -59,3 +61,32 @@ jobs:
           core="$PWD/.upstream/core/contracts"
           export PYTHONPATH="$PWD/src:$core/module-publication/v0.1.0:$PWD/.upstream/registry_legacy:$PWD/.upstream/registry_preview/tests:$PWD/tests"
           python tests/smoke_installation.py
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-console
+          ref: 9a3563698ac37470ecd8d50ead7cf0c88857d528
+          path: .upstream/console_client
+          persist-credentials: false
+      - name: Run the locked Console client against this Python service
+        if: matrix.python == '3.12'
+        env:
+          RUSTUP_TOOLCHAIN: 1.90.0
+        run: |
+          client="$PWD/.upstream/console_client"
+          test "$(git -C "$client" rev-parse HEAD)" = 9a3563698ac37470ecd8d50ead7cf0c88857d528
+          echo "19903027dd76d978eefc86a6490e612a4a0ead2841212c945d4c9d0da7fcf704  $client/services/manager-client/Cargo.lock" | sha256sum --check
+          export RGD_CORE_CONTRACTS="$PWD/.upstream/core/contracts"
+          cargo test --locked --manifest-path "$client/services/manager-client/Cargo.toml"
+          cargo build --locked --manifest-path "$client/services/manager-client/Cargo.toml"
+          export RGD_RUST_CLIENT="$client/services/manager-client/target/debug/openrgd-console-manager-client"
+          core="$RGD_CORE_CONTRACTS"
+          registry="$PWD/.upstream/registry_preview"
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONPATH="$PWD/src:$PWD/tests:$PWD/.upstream/registry_legacy:$registry:$registry/tests:$registry/tests_trust:$registry/tests_ledger:$registry/tests_admission:$core/module-publication/v0.1.0:$core/publication-trust/v0.1.0:$core/release-ledger/v0.1.0:$core/build-provenance/v0.1.0:$core/release-admission/v0.1.0:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0"
+          python "$client/scripts/manager_abi_interop.py"
+          git -C "$client" diff --exit-code HEAD --
+      - name: Check that the suites leave all tracked inputs unchanged
+        run: |
+          git diff --exit-code HEAD --
+          python scripts/verify_pins.py .upstream

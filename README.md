@@ -1,12 +1,12 @@
 # OpenRGD Module Manager
 
-**EXT-01C.5A · 0.1.0a1 · local consumer ABI candidate.** Canonical implementation repository: OpenRGD/rgd-module-manager (MIT). Bootstrapped from [Registry extraction staging #9](https://github.com/OpenRGD/rgd-modules/pull/9). All 18 staged files were transferred byte-for-byte in the initial import commit. The bootstrap remains a review candidate; no published package or deployed service. See [transfer evidence](docs/BOOTSTRAP_PROVENANCE.md).
+**MOD-CONS-01 · 0.1.0a1 · candidate.** [Consolidated source and compatibility checks](docs/MOD-CONS-01.md) cover Core #69, Registry #10 and the Console Rust consumer. The original 18-file transfer is documented in [bootstrap provenance](docs/BOOTSTRAP_PROVENANCE.md). Package publication and service deployment remain separate decisions.
 
 The Manager is a host-side consumer of the OpenRGD distribution protocol. Core owns contracts, Registry owns release admission/catalog/trust and publication ledger, Manager owns local discovery, compatibility, resolution/lock, installation and lifecycle. Console, CLI and RGD-OS are clients, not parallel managers. No model/robot/actuator-specific logic in the Manager.
 
 Implemented:
 - LegacyReader: reuse the exact reviewed Registry v0.1 backend for catalog and integrity status, compatible with existing Console v0.4A public shape; no binary paths. Exact release selection; no fetch, build, resolve executable, mutation or automatic activation.
-- Authenticated preview: relocate the actual Registry #8 TUF consumer byte-for-byte. Use the unchanged Core #26 wire helpers at the Core #36 service pin, independently provisioned trust root and retained view. Programmatic PreviewView wrapper (as-of review only, no installation eligibility).
+- Authenticated preview: relocate the actual Registry #8 TUF consumer byte-for-byte. Use the original release-admission helpers from integrated Core, independently provisioned trust root and retained view. Programmatic PreviewView wrapper (as-of review only, no installation eligibility).
 - Read-only CLI for legacy catalog/status. Existing legacy path remains separate from signed preview. Legacy READY means existing backend local integrity check, not health, calibration, trusted build or permission.
 
 - Common discovery, exact dependency graph and deterministic Deployment Lock: [EXT-01C.2 planning API](docs/PLANNING.md). No installation authority or automatic fallback.

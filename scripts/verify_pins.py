@@ -14,10 +14,23 @@ pins=json.loads((root/"UPSTREAM_PINS.json").read_bytes())
 def blob(raw):
     return hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
 
-for name,pin in pins["sources"].items():
-    checkout=upstream/name
-    actual=subprocess.check_output(["git","-C",str(checkout),"rev-parse","HEAD"],text=True).strip()
-    need(actual==pin["commit"],"UPSTREAM_PIN_MISMATCH:"+name)
+inputs = {
+    "core": ["contracts"],
+    "registry_legacy": ["registry", "rgd_registry", "tests"],
+    "registry_preview": ["registry", "rgd_registry", "tools", "tests*"],
+    "console": ["services/module-agent"],
+}
+need(set(pins["sources"]) == set(inputs), "UPSTREAM_SET_MISMATCH")
+for name, paths in inputs.items():
+    checkout = upstream / name
+    git = ["git", "-C", str(checkout)]
+    actual = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
+    need(actual == pins["sources"][name]["commit"], "UPSTREAM_PIN_MISMATCH:" + name)
+    # A matching HEAD still permits local edits and shadow modules.
+    diff = subprocess.run([*git, "diff", "--quiet", "HEAD", "--", *paths])
+    need(diff.returncode == 0, "UPSTREAM_MODIFIED_INPUT:" + name)
+    extra = subprocess.check_output([*git, "ls-files", "--others", "-z", "--", *paths])
+    need(not extra, "UPSTREAM_UNTRACKED_INPUT:" + name)
 
 for row in pins["extracted_files"]+pins["adapted_files"]:
     name,path=row["source"].split(":",1)

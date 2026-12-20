@@ -3,11 +3,11 @@
   "sources": {
     "core": {
       "repository": "OpenRGD/openrgd",
-      "commit": "9c313230fd16ab660f5d191d2379494cd1f706fc"
+      "commit": "b06d556291883006d530590a12663059c510184e"
     },
     "registry_preview": {
       "repository": "OpenRGD/rgd-modules",
-      "commit": "30e01acb9346ec8fe754607346fcf757d86eed39"
+      "commit": "5cc9c83b5b496b570124407df4a16655348eb5c6"
     },
     "registry_legacy": {
       "repository": "OpenRGD/rgd-modules",
