@@ -15,7 +15,7 @@ def blob(raw):
     return hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
 
 inputs = {
-    "core": ["contracts"],
+    "core": ["contracts", "docs/history/extension-architecture/somatic-alignment-review/contracts"],
     "registry_legacy": ["registry", "rgd_registry", "tests"],
     "registry_preview": ["registry", "rgd_registry", "tools", "tests*"],
     "console": ["services/module-agent"],

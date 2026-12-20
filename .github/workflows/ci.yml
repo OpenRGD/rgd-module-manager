@@ -86,6 +86,13 @@ jobs:
           export PYTHONPATH="$PWD/src:$PWD/tests:$PWD/.upstream/registry_legacy:$registry:$registry/tests:$registry/tests_trust:$registry/tests_ledger:$registry/tests_admission:$core/module-publication/v0.1.0:$core/publication-trust/v0.1.0:$core/release-ledger/v0.1.0:$core/build-provenance/v0.1.0:$core/release-admission/v0.1.0:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0"
           python "$client/scripts/manager_abi_interop.py"
           git -C "$client" diff --exit-code HEAD --
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        if: matrix.python == '3.12'
+        with:
+          node-version: '22'
+      - name: Exercise pinned Console handler and Rust across isolated service containers
+        if: matrix.python == '3.12'
+        run: bash scripts/check_console_transport.sh .upstream
       - name: Check that the suites leave all tracked inputs unchanged
         run: |
           git diff --exit-code HEAD --
