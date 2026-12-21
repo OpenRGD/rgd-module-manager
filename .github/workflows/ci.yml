@@ -90,9 +90,28 @@ jobs:
         if: matrix.python == '3.12'
         with:
           node-version: '22'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-console
+          ref: a545e61cefbc9763340ff4f19f7e0fc128aa0793
+          path: .upstream/console_request
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/openrgd
+          ref: f658019b4c2a31b56303629ac1ae46762e68553c
+          path: .upstream/core_current
+          persist-credentials: false
       - name: Exercise pinned Console handler and Rust across isolated service containers
         if: matrix.python == '3.12'
-        run: bash scripts/check_console_transport.sh .upstream
+        run: bash scripts/check_console_transport.sh .upstream "$RUNNER_TEMP/console-requests"
+      - name: Authorize actual Console requests and install pinned Calibration in disposable prefixes
+        if: matrix.python == '3.12'
+        env:
+          RUSTUP_TOOLCHAIN: 1.90.0
+        run: bash scripts/check_install_operations.sh .upstream "$RUNNER_TEMP/console-requests"
       - name: Check that the suites leave all tracked inputs unchanged
         run: |
           git diff --exit-code HEAD --

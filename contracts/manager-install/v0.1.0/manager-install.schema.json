@@ -1,0 +1,1245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:openrgd:manager-install:v0.1-candidate",
+  "$defs": {
+    "Principal": {
+      "type": "object",
+      "properties": {
+        "issuer": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "subject": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "certificate_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "issuer",
+        "subject",
+        "certificate_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "Grant": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "openrgd.install-grant.v0.1-candidate"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "prefix_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "console": {
+          "$ref": "#/$defs/Principal"
+        },
+        "operator": {
+          "$ref": "#/$defs/Principal"
+        },
+        "not_before": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999999999
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999999999
+        },
+        "revoked": {
+          "type": "boolean"
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "source_only",
+              "build"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "allow_cancel": {
+          "type": "boolean"
+        },
+        "allow_reconcile": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "target_id",
+        "prefix_sha256",
+        "console",
+        "operator",
+        "not_before",
+        "expires_at",
+        "revoked",
+        "modes",
+        "allow_cancel",
+        "allow_reconcile"
+      ],
+      "additionalProperties": false
+    },
+    "Plan": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "openrgd.legacy-install-plan.v0.1-candidate"
+        },
+        "module_id": {
+          "const": "org.openrgd.calibration"
+        },
+        "module_version": {
+          "const": "0.2.0"
+        },
+        "mode": {
+          "enum": [
+            "source_only",
+            "build"
+          ]
+        },
+        "registry_contract": {
+          "const": "0.1.0-candidate"
+        },
+        "descriptor_sha256": {
+          "const": "sha256:4fbab765dd05185a497433b393280525234958ecdd41f9de05113f5b1b4559a6"
+        },
+        "source_commit": {
+          "const": "81700401e2fa6d370a86b6c1f5a48802bc5f1fc7"
+        },
+        "host_profile": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "prefix_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "policy_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "build_scripts_may_execute": {
+          "type": "boolean"
+        },
+        "requires_explicit_approval": {
+          "const": true
+        },
+        "publisher_verified": {
+          "const": false
+        },
+        "publication_committed": {
+          "const": false
+        },
+        "grants_authority": {
+          "const": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "module_id",
+        "module_version",
+        "mode",
+        "registry_contract",
+        "descriptor_sha256",
+        "source_commit",
+        "host_profile",
+        "prefix_sha256",
+        "policy_sha256",
+        "request_sha256",
+        "build_scripts_may_execute",
+        "requires_explicit_approval",
+        "publisher_verified",
+        "publication_committed",
+        "grants_authority"
+      ],
+      "additionalProperties": false
+    },
+    "Review": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "service_instance_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "scope_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999999999
+        },
+        "review_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "plan": {
+          "$ref": "#/$defs/Plan"
+        }
+      },
+      "required": [
+        "job_id",
+        "plan_sha256",
+        "service_instance_id",
+        "target_id",
+        "scope_sha256",
+        "grant_sha256",
+        "source_sha256",
+        "expires_at",
+        "review_id",
+        "plan"
+      ],
+      "additionalProperties": false
+    },
+    "Decision": {
+      "type": "object",
+      "properties": {
+        "review": {
+          "$ref": "#/$defs/Review"
+        },
+        "review_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "state": {
+          "enum": [
+            "PENDING",
+            "APPROVED",
+            "REVOKED",
+            "EXPIRED",
+            "CONSUMED"
+          ]
+        }
+      },
+      "required": [
+        "review",
+        "review_sha256",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "Proof": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "review_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "service_instance_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "scope_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999999999
+        },
+        "review_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "approved_at": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999999999
+        },
+        "build_scripts": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "job_id",
+        "plan_sha256",
+        "review_sha256",
+        "service_instance_id",
+        "target_id",
+        "scope_sha256",
+        "grant_sha256",
+        "source_sha256",
+        "expires_at",
+        "review_id",
+        "approved_at",
+        "build_scripts"
+      ],
+      "additionalProperties": false
+    },
+    "Receipt": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "openrgd.legacy-install-receipt.v0.1-candidate"
+        },
+        "module_id": {
+          "const": "org.openrgd.calibration"
+        },
+        "module_version": {
+          "const": "0.2.0"
+        },
+        "mode": {
+          "enum": [
+            "source_only",
+            "build"
+          ]
+        },
+        "plan_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "descriptor_sha256": {
+          "const": "sha256:4fbab765dd05185a497433b393280525234958ecdd41f9de05113f5b1b4559a6"
+        },
+        "source_commit": {
+          "const": "81700401e2fa6d370a86b6c1f5a48802bc5f1fc7"
+        },
+        "source_tree_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "binary_sha256": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+            },
+            {
+              "const": null
+            }
+          ]
+        },
+        "installed_metadata_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "local_installation_state": {
+          "enum": [
+            "source_only",
+            "ready"
+          ]
+        },
+        "local_installation_committed": {
+          "const": true
+        },
+        "publisher_verified": {
+          "const": false
+        },
+        "build_provenance_verified": {
+          "const": false
+        },
+        "publication_committed": {
+          "const": false
+        },
+        "runtime_evaluated": {
+          "const": false
+        },
+        "actuation_enabled": {
+          "const": false
+        },
+        "grants_authority": {
+          "const": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "module_id",
+        "module_version",
+        "mode",
+        "plan_sha256",
+        "descriptor_sha256",
+        "source_commit",
+        "source_tree_sha256",
+        "binary_sha256",
+        "installed_metadata_sha256",
+        "local_installation_state",
+        "local_installation_committed",
+        "publisher_verified",
+        "build_provenance_verified",
+        "publication_committed",
+        "runtime_evaluated",
+        "actuation_enabled",
+        "grants_authority"
+      ],
+      "additionalProperties": false
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "const": "openrgd-install/1"
+        },
+        "role": {
+          "enum": [
+            "console",
+            "operator"
+          ]
+        },
+        "module_id": {
+          "const": "org.openrgd.calibration"
+        },
+        "module_version": {
+          "const": "0.2.0"
+        },
+        "methods": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "operations.describe",
+              "install.prepare",
+              "install.review",
+              "install.approve",
+              "install.revoke",
+              "jobs.submit",
+              "jobs.run",
+              "jobs.get",
+              "jobs.receipt",
+              "jobs.cancel",
+              "jobs.reconcile"
+            ]
+          },
+          "maxItems": 11
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "source_only",
+              "build"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 2,
+          "uniqueItems": true
+        },
+        "prefix_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "descriptor_sha256": {
+          "const": "sha256:4fbab765dd05185a497433b393280525234958ecdd41f9de05113f5b1b4559a6"
+        },
+        "source_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "scope_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "grant_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999999999
+        },
+        "approval_seconds": {
+          "const": 300
+        },
+        "auto_retry": {
+          "const": false
+        },
+        "auto_start": {
+          "const": false
+        },
+        "grants_authority": {
+          "const": false
+        }
+      },
+      "required": [
+        "profile",
+        "role",
+        "module_id",
+        "module_version",
+        "methods",
+        "modes",
+        "prefix_sha256",
+        "descriptor_sha256",
+        "source_sha256",
+        "scope_sha256",
+        "grant_sha256",
+        "expires_at",
+        "approval_seconds",
+        "auto_retry",
+        "auto_start",
+        "grants_authority"
+      ],
+      "additionalProperties": false
+    },
+    "Request": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "openrgd.manager-install-request.v0.1-candidate"
+        },
+        "abi_version": {
+          "const": "0.1.0"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "service_instance_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "method": {
+          "enum": [
+            "operations.describe",
+            "install.prepare",
+            "install.review",
+            "install.approve",
+            "install.revoke",
+            "jobs.submit",
+            "jobs.run",
+            "jobs.get",
+            "jobs.receipt",
+            "jobs.cancel",
+            "jobs.reconcile"
+          ]
+        },
+        "grants_authority": {
+          "const": false
+        },
+        "params": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "schema_version",
+        "abi_version",
+        "request_id",
+        "service_instance_id",
+        "target_id",
+        "method",
+        "grants_authority",
+        "params"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "operations.describe"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "install.prepare"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "source_kind": {
+                    "const": "LEGACY_LOCAL"
+                  },
+                  "source_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  },
+                  "request_utf8": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "source_kind",
+                  "source_sha256",
+                  "request_utf8"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "install.review"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "install.approve"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  },
+                  "review_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  },
+                  "confirm_build_scripts": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256",
+                  "review_sha256",
+                  "confirm_build_scripts"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "install.revoke"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  },
+                  "review_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256",
+                  "review_sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "jobs.submit"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  },
+                  "review_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256",
+                  "review_sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "jobs.run"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  },
+                  "review_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256",
+                  "review_sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "jobs.get"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "jobs.receipt"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "jobs.cancel"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "method": {
+                "const": "jobs.reconcile"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                  },
+                  "plan_sha256": {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "plan_sha256"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Response": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "const": "openrgd.manager-install-response.v0.1-candidate"
+        },
+        "abi_version": {
+          "const": "0.1.0"
+        },
+        "request_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "service_instance_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+        },
+        "target_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,95}(?![\\s\\S])"
+        },
+        "method": {
+          "enum": [
+            "operations.describe",
+            "install.prepare",
+            "install.review",
+            "install.approve",
+            "install.revoke",
+            "jobs.submit",
+            "jobs.run",
+            "jobs.get",
+            "jobs.receipt",
+            "jobs.cancel",
+            "jobs.reconcile"
+          ]
+        },
+        "grants_authority": {
+          "const": false
+        },
+        "request_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "status": {
+          "enum": [
+            "OK",
+            "ERROR"
+          ]
+        },
+        "result": {},
+        "error": {}
+      },
+      "required": [
+        "schema_version",
+        "abi_version",
+        "request_id",
+        "service_instance_id",
+        "target_id",
+        "method",
+        "grants_authority",
+        "request_sha256",
+        "status",
+        "result",
+        "error"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "operations.describe"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "#/$defs/Capabilities"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "install.prepare"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "#/$defs/Decision"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "install.review"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "#/$defs/Decision"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "install.approve"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "#/$defs/Decision"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "install.revoke"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "#/$defs/Decision"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "jobs.submit"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "urn:openrgd:manager-service:v0.1-candidate#/$defs/JobStatus"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "jobs.run"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "urn:openrgd:manager-service:v0.1-candidate#/$defs/JobStatus"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "jobs.get"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "urn:openrgd:manager-service:v0.1-candidate#/$defs/JobStatus"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "jobs.receipt"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "job_id": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{32}(?![\\s\\S])"
+                },
+                "receipt_sha256": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+                },
+                "receipt": {
+                  "$ref": "#/$defs/Receipt"
+                }
+              },
+              "required": [
+                "job_id",
+                "receipt_sha256",
+                "receipt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "jobs.cancel"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "urn:openrgd:manager-service:v0.1-candidate#/$defs/JobStatus"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "OK"
+            },
+            "method": {
+              "const": "jobs.reconcile"
+            },
+            "error": {
+              "const": null
+            },
+            "result": {
+              "$ref": "urn:openrgd:manager-service:v0.1-candidate#/$defs/JobStatus"
+            }
+          }
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "ERROR"
+            },
+            "result": {
+              "const": null
+            },
+            "error": {
+              "enum": [
+                "DENIED",
+                "SCOPE_CHANGED",
+                "INSTANCE_CHANGED",
+                "SOURCE_CHANGED",
+                "NOT_FOUND",
+                "PLAN_CHANGED",
+                "APPROVAL_REQUIRED",
+                "APPROVAL_EXPIRED",
+                "REVOKED",
+                "BUILD_CONSENT",
+                "CONFLICT",
+                "BUSY",
+                "NOT_QUEUED",
+                "NO_RECEIPT",
+                "OUTCOME_UNKNOWN",
+                "UNAVAILABLE"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "$ref": "#/$defs/Request"
+    },
+    {
+      "$ref": "#/$defs/Response"
+    }
+  ]
+}

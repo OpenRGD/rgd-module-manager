@@ -1,6 +1,6 @@
 // Runs beside two unmodified Console files staged from the pinned checkout.
 import assert from 'node:assert/strict';
-import {existsSync} from 'node:fs';
+import {existsSync, writeFileSync} from 'node:fs';
 import {managerRead} from './manager-bridge-server.ts';
 
 const [phase, expected, previous] = process.argv.slice(2);
@@ -48,6 +48,19 @@ if (phase === 'stale' || phase === 'offline') {
     '&module_id=org.openrgd.calibration&module_version=0.2.0', 200);
   assert.equal(life.status.actuation_enabled, false);
   assert.equal(life.status.physical_operation_verified, false);
+  if (previous && existsSync('/app/module-installation-draft.ts')) {
+    const {refreshedInstallationDraft, encodeInstallationDraft} = await import('./module-installation-draft.ts');
+    for (const mode of ['source_only', 'build']) {
+      const fresh = await read(inventory, 200);
+      const status = await read('view=lifecycle&instance=' + expected +
+        '&module_id=org.openrgd.calibration&module_version=0.2.0', 200);
+      const decision = refreshedInstallationDraft(report, cal, fresh, status, mode);
+      assert.equal(decision.kind, 'draft');
+      writeFileSync('/tmp/local/' + mode + '.json', encodeInstallationDraft(decision.request), {flag: 'wx'});
+    }
+    writeFileSync('/tmp/local/source.sha256', report.source_sha256, {flag: 'wx'});
+    console.log('CONSOLE_33_REAL_DRAFT_EXPORT_PASS source_only build');
+  }
   const page = await read('view=jobs&instance=' + expected + '&limit=1', 200);
   assert.equal(page.jobs.length, 1);
   assert.equal(page.jobs[0].state, 'QUEUED');

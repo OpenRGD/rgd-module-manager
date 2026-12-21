@@ -189,8 +189,9 @@ def approval_phrase(plan_raw):
 
 class InstallationEngine:
     """Trusted local legacy-only adapter; no public HTTP/CLI install surface."""
-    def __init__(self,prefix,*,backend=None):
+    def __init__(self,prefix,*,backend=None,isolated_stage=False):
         self.root=trusted_prefix(prefix)
+        self._isolated_stage=isolated_stage
         if backend is None:
             from rgd_registry import core as backend
         require(backend.CONTRACT_VERSION==native.CONTRACT_VERSION,"LEGACY_CONTRACT_UNSUPPORTED")
@@ -302,7 +303,11 @@ class InstallationEngine:
             # No automatic deletion of stages from another process or run.
             try:
                 mode=parse(plan_raw)["mode"]
-                receipt=self._stage(item,stage,plan_raw,mode)
+                if self._isolated_stage:
+                    from .install_worker import stage_in_process
+                    receipt=stage_in_process(stage,plan_raw)
+                else:
+                    receipt=self._stage(item,stage,plan_raw,mode)
                 # Re-read selected exact catalog and host before the commit.
                 require(digest(encode_proposal(self._descriptor(item["id"],item["version"])))==
                         receipt["descriptor_sha256"],"INSTALL_DESCRIPTOR_CHANGED")

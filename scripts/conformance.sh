@@ -49,5 +49,6 @@ PYTHONPATH="$old:$full:$root/tests:$registry/tests" python "$root/tests/test_ser
 PYTHONPATH="$old:$full:$root/tests:$registry/tests" python -O "$root/tests/test_service.py"
 for mode in -B -BO; do
     PYTHONPATH="$old:$full:$root/tests:$registry/tests" python "$mode" "$root/tests/test_console_transport.py"
+    PYTHONPATH="$old:$full:$root/tests:$registry/tests" python "$mode" "$root/tests/test_operations.py"
 done
 PYTHONPATH="$shared" python "$core/manager-service/v0.1.0/conformance.py"
