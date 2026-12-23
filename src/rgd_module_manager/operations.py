@@ -1,7 +1,7 @@
 """Owner-side, one-target Calibration install session. No operator secrets in jobs."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 import fcntl
 import os
@@ -48,6 +48,7 @@ class Review:
     deadline: float
     state: str = "PENDING"
     approved_at: int | None = None
+    binding: str | None = None  # private to this owner, never part of Decision
 
     def result(self):
         return dict(review=self.value, review_sha256=digest(encode_proposal(self.value)), state=self.state)
@@ -79,7 +80,8 @@ def custody(prefix):
 class Operations:
     """Called serially by the authenticated listener. One explicit worker at most."""
 
-    def __init__(self, root, config, pins):
+    def __init__(self, root, config, pins, *, admission=None):
+        self._admission = admission
         self.root, self.config = private(root), private(config)
         require(not self.root.is_relative_to(self.config) and not self.config.is_relative_to(self.root), "DENIED")
         self.engine = inst.InstallationEngine(root, isolated_stage=True)
@@ -112,6 +114,18 @@ class Operations:
         self.reviews = {}
         self.thread = None
         self._active()
+        # The isolated extension may only start on a fresh journal or on
+        # matching history. Never silently reopen protected jobs as v0.1 lab.
+        with self.journal._db() as db:
+            bound = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                               "AND name='operation_bindings'").fetchone()
+            if bound:
+                require(admission is not None, "DENIED")
+                admission.history(self, db)
+            elif admission is not None:
+                require(not db.execute("SELECT 1 FROM jobs LIMIT 1").fetchone(), "DENIED")
+        if admission is not None:
+            admission.access(self)
 
     def _trust_snapshot(self):
         names = ("grant.json", "policy.json", "console.pem", "operator.pem", "cert.pem", "ca.pem", "key.pem")
@@ -181,6 +195,12 @@ class Operations:
             review.state = "EXPIRED"
         return review
 
+    def _admit(self, phase, item, db=None):
+        """Optional owner-local restriction. No request can select it or supply evidence."""
+        if self._admission is None:
+            return nullcontext()
+        return self._admission.guard(self, phase, item, db)
+
     def _prepare(self, params):
         jid, source = params["job_id"], params["source_sha256"]
         raw = params["request_utf8"].encode()
@@ -198,15 +218,17 @@ class Operations:
             existing = self.reviews[jid]
             require(existing.raw == raw and existing.value["plan_sha256"] == digest(plan)
                     and existing.value["source_sha256"] == source, "CONFLICT")
-            return existing.result()
+            with self._admit("prepare", existing):
+                return existing.result()
         require(len(self.reviews) < MAX_REVIEWS, "BUSY")
         value = dict(job_id=jid, review_id=uuid4().hex, service_instance_id=self.instance,
                      target_id=self.grant["target_id"], scope_sha256=self.scope, grant_sha256=self.grant_sha,
                      source_sha256=source, plan=parse(plan), plan_sha256=digest(plan),
                      expires_at=min(self._active() + TTL, self.grant["expires_at"]))
         item = Review(value, raw, time.monotonic() + TTL)
-        self.reviews[jid] = item
-        return item.result()
+        with self._admit("prepare", item):
+            self.reviews[jid] = item
+            return item.result()
 
     def _proof(self, review):
         self._active()
@@ -266,6 +288,8 @@ class Operations:
         require(q["service_instance_id"] == self.instance, "INSTANCE_CHANGED")
         method, p = q["method"], q["params"]
         require(method in self._methods(role), "DENIED")
+        if self._admission is not None:
+            self._admission.access(self)
         if method == "operations.describe":
             return dict(profile=PROFILE, role=role, module_id=CAL, module_version=RELEASE,
                         methods=self._methods(role), modes=self.grant["modes"], prefix_sha256=self.grant["prefix_sha256"],
@@ -282,13 +306,14 @@ class Operations:
                 require(receipt is not None and digest(receipt) == job["receipt_sha256"], "NO_RECEIPT")
                 return dict(job_id=jid, receipt_sha256=digest(receipt), receipt=parse(receipt))
             require(not self.busy(), "BUSY")
-            if method == "jobs.cancel":
-                require(job["state"] == "QUEUED", "NOT_QUEUED")
-                result = self.journal.cancel(jid)
-                self.reviews.pop(jid, None)
-                return result
-            require(job["state"] in ("RUNNING", "RECOVERY_REQUIRED"), "CONFLICT")
-            return self.journal.reconcile(jid)
+            with self._admission.control(self) if self._admission is not None else nullcontext():
+                if method == "jobs.cancel":
+                    require(job["state"] == "QUEUED", "NOT_QUEUED")
+                    result = self.journal.cancel(jid)
+                    self.reviews.pop(jid, None)
+                    return result
+                require(job["state"] in ("RUNNING", "RECOVERY_REQUIRED"), "CONFLICT")
+                return self.journal.reconcile(jid)
         if method == "jobs.submit" and self.journal.operation(jid):
             # A duplicate never issues new authority or another invocation.
             job, _, proof = self._snapshot(jid)
@@ -305,21 +330,26 @@ class Operations:
         item.verify(p)
         require(item.state != "CONSUMED", "CONFLICT")
         if method == "install.revoke":
-            require(item.state in ("PENDING", "APPROVED"), "CONFLICT")
-            item.state = "REVOKED"
-            return item.result()
+            with self._admission.control(self) if self._admission is not None else nullcontext():
+                require(item.state in ("PENDING", "APPROVED"), "CONFLICT")
+                item.state = "REVOKED"
+                return item.result()
         if method == "install.approve":
             require(item.state == "PENDING", "CONFLICT")
             require(p["confirm_build_scripts"] == (item.value["plan"]["mode"] == "build"), "BUILD_CONSENT")
             require(digest(self._plan(item.raw, item.value["source_sha256"])) == p["plan_sha256"], "PLAN_CHANGED")
-            item.approved_at = self._active()
-            require(self._refresh(item).state == "PENDING", "APPROVAL_EXPIRED")
-            item.state = "APPROVED"
-            return item.result()
+            with self._admit("approve", item):
+                item.approved_at = self._active()
+                require(self._refresh(item).state == "PENDING", "APPROVAL_EXPIRED")
+                item.state = "APPROVED"
+                return item.result()
         self._proof(item)
         plan = encode_proposal(item.value["plan"])
         args = dict(policy_raw=self.policy, request_raw=item.raw, confirmation=inst.approval_phrase(plan),
                     authorize=lambda: self._proof(item))
+        if self._admission is not None:
+            phase = "submit" if method == "jobs.submit" else "run"
+            args["commit_guard"] = lambda db: self._admit(phase, item, db)
         if method == "jobs.submit":
             return self.journal.submit(job_id=jid, plan_raw=plan, **args)
         require(method == "jobs.run", "DENIED")

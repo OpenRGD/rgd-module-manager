@@ -91,7 +91,7 @@ class JobJournal:
         need(not any(os.path.lexists(str(self.path)+ext) for ext in ("-journal","-wal","-shm")),
              "JOURNAL_RECOVERY_REQUIRED")
     @contextmanager
-    def _db(self,write=False):
+    def _db(self,write=False,*,commit_guard=None):
         db=None
         try:
             inst.trusted_prefix(self.root)
@@ -108,7 +108,13 @@ class JobJournal:
             need(db.execute("PRAGMA journal_mode").fetchone()[0]=="delete","JOB_JOURNAL_MODE")
             db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield db
-            db.commit()
+            if commit_guard is None:
+                db.commit()
+            else:
+                # The owner may veto even after proof/event insertion. Hold
+                # its local withdrawal lock through COMMIT, never through Git.
+                with commit_guard(db):
+                    db.commit()
         except (OSError,sqlite3.Error) as e:raise JobError("JOB_JOURNAL_STORAGE_FAILURE") from e
         finally:
             if db is not None:db.close()
@@ -208,9 +214,9 @@ class JobJournal:
                 for proof in proofs:
                     if proof is not None:verify_proof(proof,jid,jobs[jid]["plan_raw"])
             return self._result(jobs[jid],states[jid]),states[jid]["receipt_raw"],*proofs
-    def submit(self,*,job_id,plan_raw,policy_raw,request_raw,confirmation,authorize=None):
+    def submit(self,*,job_id,plan_raw,policy_raw,request_raw,confirmation,authorize=None,commit_guard=None):
         valid_id(job_id)
-        with self._coordinator(),self._db(True) as db:
+        with self._coordinator(),self._db(True,commit_guard=commit_guard) as db:
             jobs,states,seq=self._audit(db)
             if job_id in jobs:
                 j=jobs[job_id]
@@ -261,11 +267,11 @@ class JobJournal:
                 if states[jid]["state"]=="RECOVERY_REQUIRED" and state=="RECOVERY_REQUIRED":
                     return
                 self._append(db,jid,state,reason,raw)
-    def run(self,jid,*,policy_raw,request_raw,confirmation,authorize=None,on_running=None):
+    def run(self,jid,*,policy_raw,request_raw,confirmation,authorize=None,on_running=None,commit_guard=None):
         """Explicit run only; no worker threads or automatic retry."""
         valid_id(jid)
         with self._coordinator():
-            with self._db(True) as db:
+            with self._db(True,commit_guard=commit_guard) as db:
                 jobs,states,_=self._audit(db);need(jid in jobs,"JOB_NOT_FOUND")
                 j=jobs[jid];need(states[jid]["state"]=="QUEUED","JOB_NOT_QUEUED")
                 need((policy_raw,request_raw)==(j["policy_raw"],j["request_raw"])

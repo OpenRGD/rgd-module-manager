@@ -9,7 +9,6 @@ from rgd_module_manager import installation as inst
 from rgd_module_manager.jobs import JobJournal
 from rgd_module_manager.operation_contract import CAL, RELEASE, DESCRIPTOR, request, validate_response
 from rgd_module_manager.operation_transport import call
-from console_identities import identities
 
 TARGET = "cal-lab-1"
 
@@ -20,6 +19,7 @@ def write(path, data):
 
 
 def provision(directory, modes=("source_only", "build"), *, cancel=True, reconcile=True):
+    from console_identities import identities
     root, config = directory / "state", directory / "manager"
     root.mkdir(mode=0o700)
     identities(directory, install=True)
