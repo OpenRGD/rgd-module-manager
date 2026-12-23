@@ -17,6 +17,8 @@ Implemented:
 
 - Read-only versioned local service and consumer CLI: [Manager Service & Consumer ABI](docs/SERVICE.md). No remote mutation, install or automatic startup.
 
+- [EXT-01C.5B.2B authenticated Console reads](docs/EXT-01C5B2B.md) qualify the existing Rust client with a separate Manager UID on isolated loopback. Explicit opt-in and restart approval are required.
+
 No new catalog. No vendoring of Core schemas. Transitional pinned checkouts are required (see UPSTREAM_PINS.json); not a standalone distributable wheel with all contract dependencies yet. No automatic upstream download by this package. Source provenance and extracted blob pin verified in CI.
 
 ## Usage (trusted local pinned checkouts)
@@ -27,6 +29,6 @@ PYTHONPATH=src:/path/to/pinned/rgd-modules python -m rgd_module_manager.cli --pr
 PYTHONPATH=src:/path/to/pinned/rgd-modules python -m rgd_module_manager.cli --prefix /tmp/rgd-manager-review legacy-status org.openrgd.calibration 0.2.0
 ```
 
-Preview and planning require the five reviewed Core contract paths (module-publication, release-ledger, release-admission, module-planning, manager-service v0.1.0), the optional preview dependencies and explicit TUF cache/transport/bootstrap/prior bytes. API is documented in docs/ARCHITECTURE.md; no network-facing API or install command; local read-only Unix service is opt-in. Use private operator-controlled roots, stable local inputs and protected cache; no hostile filesystem/concurrent cache guarantees.
+Preview and planning require the five reviewed Core contract paths (module-publication, release-ledger, release-admission, module-planning, manager-service v0.1.0), the optional preview dependencies and explicit TUF cache/transport/bootstrap/prior bytes. See docs/ARCHITECTURE.md. The local Unix service and isolated TLS qualification are opt-in. There is no public listener or install command. Use private operator-controlled roots, stable local inputs and protected cache; no hostile filesystem/concurrent cache guarantees.
 
 Read docs/EXTRACTION_MAP.md for exact sources and phased cutover. No changes to installed versions, legacy Registry, Core, Console, CAL or robots.

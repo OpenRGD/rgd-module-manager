@@ -62,7 +62,8 @@ def check_receipt(raw,plan_raw):
     return r
 
 class JobJournal:
-    def __init__(self,engine):
+    def __init__(self,engine,*,read_only=False):
+        self._read_only=read_only
         self.engine=engine;self.root=inst.trusted_prefix(engine.root)
         self.path=self.root/".rgd-manager-jobs.sqlite"
         with self._db() as db:self._audit(db)
@@ -86,6 +87,9 @@ class JobJournal:
         finally:
             if db is not None:db.close()
         return cls(engine)
+    def require_quiescent(self):
+        need(not any(os.path.lexists(str(self.path)+ext) for ext in ("-journal","-wal","-shm")),
+             "JOURNAL_RECOVERY_REQUIRED")
     @contextmanager
     def _db(self,write=False):
         db=None
@@ -94,7 +98,10 @@ class JobJournal:
             s=self.path.lstat()
             need(stat.S_ISREG(s.st_mode) and s.st_uid==os.geteuid() and s.st_nlink==1
                  and not s.st_mode&0o077,"JOB_JOURNAL_UNSAFE")
-            db=sqlite3.connect(self.path.as_uri()+"?mode=rw",uri=True,isolation_level=None,timeout=5)
+            need(not (write and self._read_only),"JOB_JOURNAL_READ_ONLY")
+            if self._read_only:self.require_quiescent()
+            mode="ro" if self._read_only else "rw"
+            db=sqlite3.connect(self.path.as_uri()+"?mode="+mode,uri=True,isolation_level=None,timeout=5)
             db.row_factory=sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON");db.execute("PRAGMA recursive_triggers=ON")
             db.execute("PRAGMA synchronous=FULL")
