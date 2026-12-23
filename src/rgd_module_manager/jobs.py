@@ -178,12 +178,44 @@ class JobJournal:
         with self._db() as db:
             jobs,states,_=self._audit(db)
             return [self._result(jobs[k],states[k]) for k in sorted(jobs)]
-    def submit(self,*,job_id,plan_raw,policy_raw,request_raw,confirmation):
+    @staticmethod
+    def _operation_proof(db,jid,phase):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='operation_approvals'").fetchone():
+            return None
+        row=db.execute("SELECT proof FROM operation_approvals WHERE job_id=? AND phase=?",(jid,phase)).fetchone()
+        return None if row is None else row[0]
+    @staticmethod
+    def _record_proof(db,jid,phase,proof):
+        # Additive, in the very same IMMEDIATE transaction as the job event.
+        # Ordinary v1 readers and local jobs need no migration or extra store.
+        need(type(proof) is bytes and 0<len(proof)<=4096,"JOB_PROOF_INVALID")
+        db.execute("""CREATE TABLE IF NOT EXISTS operation_approvals (
+          job_id TEXT NOT NULL REFERENCES jobs(job_id), phase TEXT NOT NULL CHECK(phase IN ('submit','run')),
+          proof BLOB NOT NULL, PRIMARY KEY(job_id,phase))""")
+        for action in ("UPDATE","DELETE"):
+            db.execute(f"""CREATE TRIGGER IF NOT EXISTS approval_no_{action} BEFORE {action}
+                ON operation_approvals BEGIN SELECT RAISE(ABORT,'immutable approval'); END""")
+        db.execute("INSERT INTO operation_approvals VALUES (?,?,?)",(jid,phase,proof))
+    def operation(self,jid):
+        """One audited snapshot. Only the owner may interpret the private proof."""
+        valid_id(jid)
+        with self._db() as db:
+            jobs,states,_=self._audit(db)
+            if jid not in jobs:return None
+            proofs=[self._operation_proof(db,jid,phase) for phase in ("submit","run")]
+            if any(proofs):
+                from .operation_contract import verify_proof
+                for proof in proofs:
+                    if proof is not None:verify_proof(proof,jid,jobs[jid]["plan_raw"])
+            return self._result(jobs[jid],states[jid]),states[jid]["receipt_raw"],*proofs
+    def submit(self,*,job_id,plan_raw,policy_raw,request_raw,confirmation,authorize=None):
         valid_id(job_id)
         with self._coordinator(),self._db(True) as db:
             jobs,states,seq=self._audit(db)
             if job_id in jobs:
                 j=jobs[job_id]
+                proof=self._operation_proof(db,job_id,"submit")
+                need(proof==(None if authorize is None else authorize()),"JOB_IDEMPOTENCY_CONFLICT")
                 need((plan_raw,policy_raw,request_raw)==(j["plan_raw"],j["policy_raw"],j["request_raw"])
                      and confirmation==inst.approval_phrase(j["plan_raw"]),"JOB_IDEMPOTENCY_CONFLICT")
                 return self._result(j,states[job_id])
@@ -193,6 +225,7 @@ class JobJournal:
             expected=self.engine.prepare(policy_raw=policy_raw,request_raw=request_raw)
             need(plan_raw==expected and confirmation==inst.approval_phrase(expected),"JOB_APPROVAL_MISMATCH")
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?)",(job_id,digest(plan_raw),plan_raw,policy_raw,request_raw))
+            if authorize is not None:self._record_proof(db,job_id,"submit",authorize())
             db.execute("INSERT INTO events VALUES (?,?,?,?,NULL)",(seq+1,job_id,"QUEUED","EXPLICIT_SUBMISSION"))
         return self.get(job_id)
     def cancel(self,jid):
@@ -228,7 +261,7 @@ class JobJournal:
                 if states[jid]["state"]=="RECOVERY_REQUIRED" and state=="RECOVERY_REQUIRED":
                     return
                 self._append(db,jid,state,reason,raw)
-    def run(self,jid,*,policy_raw,request_raw,confirmation):
+    def run(self,jid,*,policy_raw,request_raw,confirmation,authorize=None,on_running=None):
         """Explicit run only; no worker threads or automatic retry."""
         valid_id(jid)
         with self._coordinator():
@@ -238,7 +271,11 @@ class JobJournal:
                 need((policy_raw,request_raw)==(j["policy_raw"],j["request_raw"])
                      and confirmation==inst.approval_phrase(j["plan_raw"]),"JOB_APPROVAL_MISMATCH")
                 need(self.engine.prepare(policy_raw=policy_raw,request_raw=request_raw)==j["plan_raw"],"JOB_PLAN_CHANGED")
+                proof=self._operation_proof(db,jid,"submit")
+                need((proof is None)==(authorize is None),"JOB_OPERATOR_APPROVAL_REQUIRED")
+                if authorize is not None:self._record_proof(db,jid,"run",authorize())
                 self._append(db,jid,"RUNNING","EXPLICIT_RUN")
+            if on_running is not None:on_running()
             failure=False
             try:self.engine.apply(plan_raw=j["plan_raw"],policy_raw=policy_raw,request_raw=request_raw,confirmation=confirmation)
             except inst.InstallError:

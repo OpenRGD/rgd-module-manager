@@ -26,6 +26,16 @@ cp -R "$upstream/core/$history/contracts" "$stage/common/$history/"
 cp -R "$upstream/registry_legacy/"{registry,rgd_registry} "$stage/manager-app/"
 cp "$root/tests/test_installation.py" "$upstream/registry_preview/tests/test_registry.py" "$stage/manager-app/"
 cp "$client/apps/web/src/lib/"manager-bridge-{contract,server}.ts "$root/tests/console_bridge.mjs" "$stage/console-app/"
+if [[ -n "${2:-}" ]]; then
+    consumer="$upstream/console_request"
+    test "$(git -C "$consumer" rev-parse HEAD)" = a545e61cefbc9763340ff4f19f7e0fc128aa0793
+    git -C "$consumer" diff --exit-code HEAD -- apps/web/src/lib services/manager-client
+    diff -qr "$client/services/manager-client/src" "$consumer/services/manager-client/src"
+    for path in services/manager-client/{Cargo.lock,Cargo.toml} apps/web/src/lib/manager-bridge-{contract,server}.ts; do
+        cmp "$client/$path" "$consumer/$path"
+    done
+    cp "$consumer/apps/web/src/lib/module-installation-draft.ts" "$stage/console-app/"
+fi
 cp "$client/services/manager-client/target/debug/openrgd-console-manager-client" "$stage/console-app/"
 cp -L "$(command -v node)" "$stage/console-app/node"
 python -m pip install --only-binary=:all: --target "$stage/common/deps" jsonschema==4.23.0
@@ -119,6 +129,12 @@ check_handler stale "$first"
 stop_service "$console"
 test "$(start_service "$console" console relay --instance "$second" --socket /tmp/local/relay.sock)" = READY
 check_handler active "$second" "$first"
+if [[ -n "${2:-}" ]]; then
+    mkdir -m 700 "$2"
+    for file in source_only.json build.json source.sha256; do
+        docker exec "$console" cat "/tmp/local/$file" > "$2/$file"
+    done
+fi
 stop_service "$console"
 stop_service "$manager"
 docker exec "$manager" python -c '

@@ -11,7 +11,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from rgd_module_manager.console_transport import CONSOLE, MANAGER
 
 
-def identities(root):
+def identities(root, *, install=False):
     now = datetime.now(timezone.utc)
     ca = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Ephemeral test root")])
@@ -42,6 +42,20 @@ def identities(root):
             path = directory / file
             path.write_bytes(data)
             path.chmod(0o600)
+
+    if install:
+        from rgd_module_manager.operation_transport import NAMES, SERVER
+        server = leaf(SERVER, ExtendedKeyUsageOID.SERVER_AUTH)
+        clients = {role: leaf(name, ExtendedKeyUsageOID.CLIENT_AUTH) for role, name in NAMES.items()}
+        write("manager", server, clients["console"])
+        (root / "manager/peer.pem").rename(root / "manager/console.pem")
+        for role, pair in [*clients.items(), ("other", leaf(NAMES["console"], ExtendedKeyUsageOID.CLIENT_AUTH))]:
+            write(role, pair, server)
+            (root / role / "peer.pem").rename(root / role / "manager.pem")
+        public = root / "manager/operator.pem"
+        public.write_bytes(clients["operator"][0])
+        public.chmod(0o600)
+        return
 
     manager = leaf(MANAGER, ExtendedKeyUsageOID.SERVER_AUTH)
     console = leaf(CONSOLE, ExtendedKeyUsageOID.CLIENT_AUTH)
