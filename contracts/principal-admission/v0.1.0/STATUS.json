@@ -1,0 +1,26 @@
+{
+  "profile": "openrgd.manager-principal-admission.v0.1.0-lab",
+  "status": "SOURCE_LAB_ONLY",
+  "operational_disposition": "HOLD",
+  "identity_verified": false,
+  "appointment_verified": false,
+  "holder_verified": false,
+  "current_authority_verified": false,
+  "grants_authority": false,
+  "actuation_enabled": false,
+  "install_abi": "0.1.0",
+  "schema_sha256": "fd0529859aee9ec32fcc94b68db5398d3ab48d9c3eb1846df61aa33980cb17de",
+  "reference": [
+    "job_id",
+    "plan_sha256",
+    "review_sha256"
+  ],
+  "source_pins": {
+    "manager_base": "81839a48a9943288db1c515ff9301867b09fda79",
+    "core": "f658019b4c2a31b56303629ac1ae46762e68553c",
+    "periph": "7741790b65da1ebbd3ee1127162ab98bc89e4300",
+    "registry_legacy": "0268b3748042d04fd3561553616388368881e04a",
+    "console_drafts": "a545e61cefbc9763340ff4f19f7e0fc128aa0793",
+    "calibration": "81700401e2fa6d370a86b6c1f5a48802bc5f1fc7"
+  }
+}

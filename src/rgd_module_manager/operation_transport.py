@@ -94,10 +94,10 @@ class Listener:
 
 
 @contextmanager
-def serve(prefix, config, port):
+def serve(prefix, config, port, *, admission=None):
     credentials = _credentials(config, server=True)
     with custody(prefix) as root:
-        owner = Operations(root, config, credentials[1])
+        owner = Operations(root, config, credentials[1], admission=admission)
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)

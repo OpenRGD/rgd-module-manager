@@ -98,11 +98,16 @@ jobs:
           path: .upstream/console_request
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        if: matrix.python == '3.12'
         with:
           repository: OpenRGD/openrgd
           ref: f658019b4c2a31b56303629ac1ae46762e68553c
           path: .upstream/core_current
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: OpenRGD/rgd-periph
+          ref: 7741790b65da1ebbd3ee1127162ab98bc89e4300
+          path: .upstream/periph
           persist-credentials: false
       - name: Exercise pinned Console handler and Rust across isolated service containers
         if: matrix.python == '3.12'
@@ -112,6 +117,17 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: 1.90.0
         run: bash scripts/check_install_operations.sh .upstream "$RUNNER_TEMP/console-requests"
+      - name: Verify independent operator, current fixture inputs and durable approval binding
+        env:
+          RUSTUP_TOOLCHAIN: 1.90.0
+        run: |
+          grep -E '^(rfc3339-validator|six)==' .upstream/periph/requirements-host.lock.txt > "$RUNNER_TEMP/admission.lock"
+          python -m pip install --no-deps --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/admission.lock"
+          if [[ "${{ matrix.python }}" == "3.12" ]]; then
+            bash scripts/check_admission.sh .upstream "$RUNNER_TEMP/console-requests"
+          else
+            bash scripts/check_admission.sh .upstream
+          fi
       - name: Check that the suites leave all tracked inputs unchanged
         run: |
           git diff --exit-code HEAD --

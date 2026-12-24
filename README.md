@@ -21,6 +21,8 @@ Implemented:
 
 - [EXT-01C.6 authorized install ABI](docs/EXT-01C6.md) offers a separate opt-in qualification profile for Calibration 0.2.0. The direct operator and Console use separate identities. Approval, durable submission, run and recovery remain explicit.
 
+- [EXT-01C.7 principal admission and approval binding](docs/EXT-01C7.md) tests the independent operator, external identity declarations and local withdrawal order on disposable fixtures. The existing ABI is unchanged. Operational human admission remains **HOLD**.
+
 No new catalog. No vendoring of Core schemas. Transitional pinned checkouts are required (see UPSTREAM_PINS.json); not a standalone distributable wheel with all contract dependencies yet. No automatic upstream download by this package. Source provenance and extracted blob pin verified in CI.
 
 ## Usage (trusted local pinned checkouts)
