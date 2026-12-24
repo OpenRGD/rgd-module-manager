@@ -71,9 +71,10 @@ def check(upstream):
                   "/tests": root / "tests", "/core/contracts": upstream / "core_current/contracts"}
         history = "docs/history/extension-architecture/somatic-alignment-review/contracts"
         shared["/core/" + history] = upstream / "core_current" / history
-        paths = "/deps:/src:/lab:/tests:/registry:/periph:/core/contracts/identity/principal-binding/v0.1.0"
+        paths = ["/deps", "/src", "/lab", "/tests", "/registry", "/periph",
+                 "/core/contracts/identity/principal-binding/v0.1.0"]
         for name in ("module-publication", "release-ledger", "release-admission", "module-planning", "manager-service"):
-            paths += "/core/contracts/" + name + "/v0.1.0"
+            paths.append("/core/contracts/" + name + "/v0.1.0")
         ids = {}
         for role, uid in UID.items():
             mounts = shared.copy()
@@ -85,12 +86,15 @@ def check(upstream):
             net = "none" if role == "manager" else "container:" + ids["manager"]
             cmd = ["docker", "run", "-d", "--init", "--read-only", "--cap-drop", "ALL",
                    "--security-opt", "no-new-privileges", "--user", f"{uid}:{uid}", "--network", net,
-                   "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777", "-e", "PYTHONPATH=" + paths]
+                   "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777", "-e", "PYTHONPATH=" + os.pathsep.join(paths)]
             for dest, src in mounts.items():
                 cmd += ["--mount", f"type=bind,src={src},dst={dest},readonly"]
             container = subprocess.check_output(cmd + [IMAGE, "sleep", "180"], text=True).strip()
             ids[role] = container
             stack.callback(subprocess.run, ["docker", "rm", "-f", container], stdout=subprocess.DEVNULL)
+            # Check role dependencies before passing any disposable material.
+            imports = "import operation_lab, terminal" + (", fixture, rgd_registry.core" if role == "manager" else "")
+            subprocess.run(["docker", "exec", container, "python", "-B", "-c", imports], check=True)
             folders = [role, "state"] if role == "manager" else [role]
             payload = subprocess.check_output(["tar", "-C", str(f.path), "-cf", "-", *folders])
             subprocess.run(["docker", "exec", container, "mkdir", "-m", "700", str(f.path)], check=True)
@@ -107,7 +111,9 @@ def check(upstream):
         with subprocess.Popen(command("manager"), stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
             def read():
                 require(select.select([owner.stdout], [], [], 30)[0], "OWNER_TIMEOUT")
-                return parse(owner.stdout.readline())
+                message = owner.stdout.readline()
+                require(message, "OWNER_DISCONNECTED")
+                return parse(message)
 
             try:
                 owner.stdin.write(selected.encode() + b"\n")
