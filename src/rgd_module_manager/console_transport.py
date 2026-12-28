@@ -14,7 +14,6 @@ import re
 import socket
 import ssl
 import stat
-import struct
 import sys
 from uuid import uuid4
 
@@ -22,7 +21,7 @@ from service_contract import ABIError, MAX_FRAME, decode, request, validate_resp
 from .installation import InstallationEngine, trusted_prefix, writer_lock
 from .jobs import JobJournal
 from .service import ManagerService
-from .transport import TransportError, UnixServer, deadline, exact, need, remaining
+from .transport import Budget, TransportError, UnixServer, exact, frame as _frame, need, read_frame
 
 LOOPBACK = "127.0.0.1"
 ALPN = "openrgd-console-read/1"
@@ -56,31 +55,41 @@ def _identity(directory, *, server):
 
 
 @contextmanager
+def _tls_session(sock, context, budget, hostname):
+    """Both TLS profiles retain their own identity policy and ALPN."""
+    budget.prepare(sock)
+    with context.wrap_socket(sock, server_side=hostname is None, server_hostname=hostname,
+                             suppress_ragged_eofs=False) as tls:
+        budget.check()  # wrap_socket performs the handshake
+        yield tls
+        budget.prepare(tls)
+        plain = tls.unwrap()
+        try:
+            budget.check()
+        finally:
+            plain.close()
+    budget.check()
+
+
+@contextmanager
 def _channel(sock, identity, end, *, server):
     context, peer = identity
-    remaining(sock, end)
-    with context.wrap_socket(sock, server_side=server, server_hostname=None if server else MANAGER,
-                             suppress_ragged_eofs=False) as tls:
+    budget = Budget.at(end)
+    with _tls_session(sock, context, budget, None if server else MANAGER) as tls:
         role = CONSOLE if server else MANAGER
         need(tls.selected_alpn_protocol() == ALPN and tls.getpeercert(binary_form=True) == peer
              and tls.getpeercert().get("subjectAltName") == (("DNS", role),),
              "SERVICE_IDENTITY_REJECTED")
+        budget.check()
         yield tls
-        # Both endpoints must complete TLS shutdown before the relay releases data.
-        remaining(tls, end)
-        tls.unwrap().close()
-
-
-def _frame(raw):
-    need(type(raw) is bytes and 0 < len(raw) <= MAX_FRAME, "FRAME_LIMIT")
-    return struct.pack("!I", len(raw)) + raw
 
 
 def _read(tls, end):
-    size, = struct.unpack("!I", exact(tls, 4, end))
-    need(0 < size <= MAX_FRAME, "FRAME_LIMIT")
-    raw = exact(tls, size, end)
-    need(tls.pending() == 0, "FRAME_TRAILING_BYTES")
+    budget = Budget.at(end)
+    raw = read_frame(tls, budget)
+    pending = tls.pending()
+    budget.check()
+    need(type(pending) is int and pending == 0, "FRAME_TRAILING_BYTES")
     return raw
 
 
@@ -105,15 +114,16 @@ class Relay:
 
     def handle(self, raw):
         _scope(raw)
-        end = deadline(TIMEOUT)
+        end = Budget.start(TIMEOUT)
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
-            remaining(conn, end)
+            end.prepare(conn)
             conn.connect((LOOPBACK, self.port))
+            end.check()
             with _channel(conn, self.identity, end, server=False) as tls:
-                remaining(tls, end)
-                tls.sendall(self.instance.encode("ascii") + _frame(raw))
+                end.sendall(tls, self.instance.encode("ascii") + _frame(raw))
                 reply = _read(tls, end)
                 _bound(raw, reply, self.instance)
+        end.check()
         return reply
 
     def preflight(self):
@@ -146,17 +156,17 @@ class _Listener:
         conn, _ = self.socket.accept()
         with conn:
             try:
-                end = deadline(TIMEOUT)
+                end = Budget.start(TIMEOUT)
                 with _channel(conn, self.identity, end, server=True) as tls:
                     need(exact(tls, 32, end) == self.instance.encode("ascii"), "INSTANCE_CHANGED")
                     raw = _read(tls, end)
                     _scope(raw)
                     need(self.state == _custody(self.journal), "CUSTODY_CHANGED")
+                    end.check()
                     reply = self.service.handle(raw)
                     _bound(raw, reply, self.instance)
                     need(self.state == _custody(self.journal), "CUSTODY_CHANGED")
-                    remaining(tls, end)
-                    tls.sendall(_frame(reply))
+                    end.sendall(tls, _frame(reply))
                 return True
             except (OSError, ABIError, TransportError):
                 return False

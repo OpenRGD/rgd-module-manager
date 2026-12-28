@@ -5,13 +5,13 @@ network proxy, credential forwarding or claim of individual user identity.
 """
 from __future__ import annotations
 from pathlib import Path
+import math
 import os
 import socket
 import stat
 import struct
 import sys
 import time
-from contextlib import contextmanager
 
 from service_contract import ABIError,MAX_FRAME,decode,validate_response
 
@@ -38,55 +38,139 @@ def peer_uid(conn):
     _,uid,_=struct.unpack("3i",raw)
     return uid
 
+def _tick(value):
+    # No coercion of strings, booleans or user numeric subclasses.
+    try:
+        if type(value) in (float, int) and value >= 0 and math.isfinite(value):
+            return value
+    except OverflowError:
+        pass
+    raise TransportError("CLOCK_INVALID")
+
+
+class Budget:
+    """One local monotonic observation chain per connection side, never renewed."""
+
+    def __init__(self, end):
+        self.end = _tick(end)
+        self.last = None
+
+    @classmethod
+    def start(cls, seconds):
+        need(type(seconds) in (int, float) and 0 < seconds <= 30, "SOCKET_TIMEOUT_INVALID")
+        now = _tick(time.monotonic())
+        budget = cls(now + seconds)
+        need(budget.end > now, "SOCKET_TIMEOUT_INVALID")
+        budget.last = now
+        return budget
+
+    @classmethod
+    def at(cls, end):
+        # The standalone framing helpers also take absolute numeric deadlines.
+        return end if isinstance(end, cls) else cls(end)
+
+    def check(self):
+        now = _tick(time.monotonic())
+        need(self.last is None or now >= self.last, "CLOCK_INVALID")
+        self.last = now
+        left = self.end - now
+        need(left > 0, "SOCKET_DEADLINE")
+        return left
+
+    def prepare(self, conn):
+        try:
+            conn.settimeout(self.check())
+        except OverflowError as exc:
+            raise TransportError("SOCKET_TIMEOUT_INVALID") from exc
+        self.check()
+
+    def recv(self, conn, size):
+        self.prepare(conn)
+        part = conn.recv(size)
+        self.check()
+        need(type(part) is bytes and len(part) <= size, "IO_CONTRACT")
+        return part
+
+    def sendall(self, conn, data):
+        self.prepare(conn)
+        # Opaque progress on failure. Never retry even after a late success.
+        result = conn.sendall(data)
+        self.check()
+        need(result is None, "IO_CONTRACT")
+
+
 def deadline(seconds):
-    need(type(seconds) in (int,float) and 0<seconds<=30,"SOCKET_TIMEOUT_INVALID")
-    return time.monotonic()+seconds
+    return Budget.start(seconds).end
 
-def remaining(conn,end):
-    left=end-time.monotonic()
-    need(left>0,"SOCKET_DEADLINE")
-    conn.settimeout(left)
 
-def exact(conn,size,end):
-    data=bytearray()
-    while len(data)<size:
-        remaining(conn,end)
-        part=conn.recv(size-len(data))
-        need(bool(part),"FRAME_TRUNCATED")
+def remaining(conn, end):
+    Budget.at(end).prepare(conn)
+
+
+def exact(conn, size, end):
+    need(type(size) is int and 0 < size <= MAX_FRAME, "INVALID_INPUT")
+    budget = Budget.at(end)
+    data = bytearray()
+    while len(data) < size:
+        part = budget.recv(conn, size - len(data))
+        need(part, "FRAME_TRUNCATED")
         data.extend(part)
-    return bytes(data)
-
-def receive(conn,end):
-    n=struct.unpack("!I",exact(conn,4,end))[0]
-    need(0<n<=MAX_FRAME,"FRAME_LIMIT")
-    raw=exact(conn,n,end)
-    # Half-close proves there is no extra request or second frame.
-    remaining(conn,end)
-    need(conn.recv(1)==b"","FRAME_TRAILING_BYTES")
+    raw = bytes(data)
+    budget.check()
     return raw
 
-def send(conn,raw,end):
-    need(type(raw) is bytes and 0<len(raw)<=MAX_FRAME,"FRAME_LIMIT")
-    remaining(conn,end)
-    conn.sendall(struct.pack("!I",len(raw))+raw)
-    conn.shutdown(socket.SHUT_WR)
 
-def call(path,raw,*,expected_uid=None,timeout=5):
+def read_frame(conn, end):
+    budget = Budget.at(end)
+    n, = struct.unpack("!I", exact(conn, 4, budget))
+    need(0 < n <= MAX_FRAME, "FRAME_LIMIT")
+    return exact(conn, n, budget)
+
+
+def frame(raw):
+    need(type(raw) is bytes and 0 < len(raw) <= MAX_FRAME, "FRAME_LIMIT")
+    return struct.pack("!I", len(raw)) + raw
+
+
+def receive(conn, end):
+    budget = Budget.at(end)
+    raw = read_frame(conn, budget)
+    # Only the Unix profile requires EOF here. Never release on a late EOF.
+    need(budget.recv(conn, 1) == b"", "FRAME_TRAILING_BYTES")
+    return raw
+
+
+def send(conn, raw, end):
+    budget = Budget.at(end)
+    budget.sendall(conn, frame(raw))
+    budget.prepare(conn)
+    result = conn.shutdown(socket.SHUT_WR)
+    budget.check()
+    need(result is None, "IO_CONTRACT")
+
+
+def call(path, raw, *, expected_uid=None, timeout=5):
     """One request; no automatic fallback, retry or server-selected path."""
-    decode("Request",raw)
-    uid=os.geteuid() if expected_uid is None else expected_uid
-    p=endpoint(path,uid);end=deadline(timeout)
+    decode("Request", raw)
+    uid = os.geteuid() if expected_uid is None else expected_uid
+    p = endpoint(path, uid)
+    budget = Budget.start(timeout)
     try:
-        s=p.lstat()
-        need(stat.S_ISSOCK(s.st_mode) and s.st_uid==uid and not s.st_mode&0o077,"SOCKET_IDENTITY_INVALID")
-        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as conn:
-            remaining(conn,end);conn.connect(str(p))
-            need(peer_uid(conn)==uid,"SERVER_PEER_REJECTED")
-            send(conn,raw,end)
-            reply=receive(conn,end)
-            validate_response(raw,reply)
-            return reply
-    except (OSError,ABIError) as e:raise TransportError("SERVICE_CALL_FAILED") from e
+        s = p.lstat()
+        need(stat.S_ISSOCK(s.st_mode) and s.st_uid == uid and not s.st_mode & 0o077,
+             "SOCKET_IDENTITY_INVALID")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            budget.prepare(conn)
+            conn.connect(str(p))
+            budget.check()
+            need(peer_uid(conn) == uid, "SERVER_PEER_REJECTED")
+            send(conn, raw, budget)
+            reply = receive(conn, budget)
+            validate_response(raw, reply)
+        budget.check()
+        return reply
+    except (OSError, ABIError) as e:
+        raise TransportError("SERVICE_CALL_FAILED") from e
 
 class UnixServer:
     """One bounded connection at a time. No background workers or autostart."""
@@ -123,12 +207,14 @@ class UnixServer:
         conn,_=self.sock.accept()
         with conn:
             try:
+                budget = Budget.start(self.io_timeout)
                 need(peer_uid(conn)==self.uid,"CLIENT_PEER_REJECTED")
-                raw=receive(conn,deadline(self.io_timeout))
+                raw = receive(conn, budget)
                 # Invalid envelope never reaches the backend.
                 decode("Request",raw)
-                reply=self.service.handle(raw)
-                send(conn,reply,deadline(self.io_timeout))
+                budget.check()
+                reply = self.service.handle(raw)
+                send(conn, reply, budget)
                 return True
             except (OSError,ABIError,TransportError):
                 # No unbound error or backend data for an invalid connection.
