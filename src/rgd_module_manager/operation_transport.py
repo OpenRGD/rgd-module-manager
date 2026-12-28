@@ -9,10 +9,10 @@ import sys
 
 from proposal import digest
 from service_contract import MAX_FRAME
-from .console_transport import LOOPBACK, _frame, _read
+from .console_transport import LOOPBACK, _frame, _read, _tls_session
 from .operation_contract import OPERATOR, PROFILE, SERVICE, decode, require, validate_response
 from .operations import Operations, custody, private, read_private
-from .transport import deadline, remaining
+from .transport import Budget, TransportError
 
 SERVER = "manager.install.openrgd.invalid"
 NAMES = {role: role + ".install.openrgd.invalid" for role in (OPERATOR, SERVICE)}
@@ -44,33 +44,41 @@ def _credentials(path, *, server):
 @contextmanager
 def _channel(conn, credentials, end, *, server):
     context, pins = credentials
-    remaining(conn, end)
-    with context.wrap_socket(conn, server_side=server, server_hostname=None if server else SERVER,
-                             suppress_ragged_eofs=False) as tls:
+    budget = Budget.at(end)
+    with _tls_session(conn, context, budget, None if server else SERVER) as tls:
         cert = digest(tls.getpeercert(binary_form=True))
         names = NAMES if server else {"manager": SERVER}
         matched = [role for role, pin in pins.items() if cert == pin and
                    tls.getpeercert().get("subjectAltName") == (("DNS", names[role]),)]
         require(len(matched) == 1 and tls.selected_alpn_protocol() == PROFILE, "DENIED")
+        budget.check()
         yield tls, matched[0]
-        remaining(tls, end)
-        tls.unwrap().close()
 
 
 def call(identity, port, raw):
     """One explicit request. Treat lost ACK as unknown and query by the original job ID."""
     decode("Request", raw)
     credentials = _credentials(identity, server=False)
-    end = deadline(TIMEOUT)
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
-        remaining(conn, end)
-        conn.connect((LOOPBACK, port))
-        with _channel(conn, credentials, end, server=False) as (tls, _):
-            remaining(tls, end)
-            tls.sendall(_frame(raw))
-            reply = _read(tls, end)
-            validate_response(raw, reply)
-    return reply
+    end = Budget.start(TIMEOUT)
+    attempted = False
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as conn:
+            end.prepare(conn)
+            conn.connect((LOOPBACK, port))
+            end.check()
+            with _channel(conn, credentials, end, server=False) as (tls, _):
+                data = _frame(raw)
+                attempted = True
+                end.sendall(tls, data)
+                reply = _read(tls, end)
+                validate_response(raw, reply)
+        end.check()
+        return reply
+    except (OSError, ValueError) as exc:
+        # This is local uncertainty, never a peer rejection or a replay signal.
+        if attempted:
+            raise TransportError("OUTCOME_UNKNOWN") from exc
+        raise
 
 
 class Listener:
@@ -82,12 +90,11 @@ class Listener:
         conn, _ = self.socket.accept()
         with conn:
             try:
-                end = deadline(TIMEOUT)
+                end = Budget.start(TIMEOUT)
                 with _channel(conn, self.credentials, end, server=True) as (tls, role):
                     raw = _read(tls, end)
                     reply = self.owner.handle(role, raw)
-                    remaining(tls, end)
-                    tls.sendall(_frame(reply))
+                    end.sendall(tls, _frame(reply))
                 return True
             except (OSError, ValueError):
                 return False
