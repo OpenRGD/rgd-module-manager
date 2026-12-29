@@ -31,6 +31,8 @@ def require(ok):
 
 
 def private(path):
+    # Validate exactly the path we subsequently open, before any home expansion.
+    require(Path(path).is_absolute())
     path = inst.trusted_prefix(path)
     require(not path.stat().st_mode & 0o077)
     return path

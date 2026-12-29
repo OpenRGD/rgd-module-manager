@@ -327,6 +327,15 @@ raise SystemExit(service.main(sys.argv[2:]))
         self.state.symlink_to(saved)
         self.launch(self.restart, reject=True)
 
+    def test_catalog_paths_must_already_be_absolute(self):
+        with patch.dict(os.environ, HOME=str(self.root)):
+            for path in (".", "~", "../owner"):
+                with self.assertRaises(store.CatalogError):
+                    store.private(path)
+            self.launch([CONFIG, str(self.cfg), BUNDLE, "~/" + Path(self.first[3]).name, BOOT],
+                        reject=True)
+        self.assertFalse(self.state.exists())
+
     def test_incomplete_arguments_never_open_listener(self):
         for args in ([BOOT], [RECOVER], [BUNDLE, "dir"], self.first + [RECOVER]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:
