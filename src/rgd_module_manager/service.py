@@ -19,7 +19,8 @@ from .lifecycle import Lifecycle
 class ServiceError(ValueError):pass
 
 class ManagerService:
-    def __init__(self,engine,journal,*,lifecycle=None,preview_session=None,host_raw=None,policy_raw=None):
+    def __init__(self,engine,journal,*,lifecycle=None,preview_session=None,host_raw=None,policy_raw=None,
+                 preview_valid=None):
         if not isinstance(engine,InstallationEngine) or not isinstance(journal,JobJournal) or journal.engine is not engine:
             raise ServiceError("SERVICE_OWNER_CONTEXT_INVALID")
         if lifecycle is not None and (not isinstance(lifecycle,Lifecycle) or lifecycle.journal is not journal):
@@ -28,12 +29,13 @@ class ManagerService:
         self._journal=journal
         self._life=Lifecycle(journal) if lifecycle is None else lifecycle
         self._legacy=LegacyReader(engine.root,backend=engine._backend)
+        self._preview_valid=preview_valid
         self._preview=preview_session
         self._host=host_raw
         self._policy=policy_raw
         self._snapshot=None
         if preview_session is None:
-            if host_raw is not None or policy_raw is not None:raise ServiceError("PREVIEW_CONTEXT_INCOMPLETE")
+            if host_raw is not None or policy_raw is not None or preview_valid is not None:raise ServiceError("PREVIEW_CONTEXT_INCOMPLETE")
         else:
             from .planning import PlanningSession
             if not isinstance(preview_session,PlanningSession):raise ServiceError("PREVIEW_CONTEXT_INVALID")
@@ -112,7 +114,12 @@ class ManagerService:
         """
         q=decode("Request",raw)
         error=None
-        try:result=self._dispatch(q)
+        guard=self._preview_valid if (q["method"] in ("manager.describe","planning.preview")
+            or q["params"].get("source_kind")=="CATALOG_PREVIEW") else None
+        try:
+            if guard is not None and not guard():raise ServiceError("SOURCE_UNAVAILABLE")
+            result=self._dispatch(q)
+            if guard is not None and not guard():raise ServiceError("SOURCE_UNAVAILABLE")
         except ServiceError as e:
             error=str(e) if str(e) in ("NOT_FOUND","SOURCE_UNAVAILABLE","PLAN_REJECTED","CATALOG_CHANGED","INTERNAL_ERROR") else "INTERNAL_ERROR"
         except (PlanningError,ManagerError,InstallError,JobError,OSError):
@@ -129,16 +136,37 @@ class ManagerService:
 def main(argv=None):
     """Explicit local read-only service; no init, auto-recovery or auto-start."""
     import argparse
+    from contextlib import ExitStack
     from .transport import UnixServer,TransportError
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("--prefix",required=True)
     parser.add_argument("--socket",required=True)
+    parser.add_argument("--catalog-config",help="private owner configuration, reverify retained preview")
+    parser.add_argument("--catalog-bundle",help="explicit offline snapshot directory")
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--catalog-bootstrap",action="store_true",help="first enrollment only")
+    mode.add_argument("--catalog-recover",action="store_true",help="recover an interrupted or rejected refresh")
     args=parser.parse_args(argv)
+    if (args.catalog_bootstrap or args.catalog_recover) and args.catalog_bundle is None:
+        parser.error("catalog bootstrap and recovery require --catalog-bundle")
+    if args.catalog_bundle is not None and args.catalog_config is None:
+        parser.error("--catalog-bundle requires --catalog-config")
     try:
         engine=InstallationEngine(args.prefix)
-        journal=JobJournal(engine)
-        with UnixServer(args.socket,ManagerService(engine,journal)) as server:
-            server.serve_forever()
+        with ExitStack() as stack:
+            journal=JobJournal(engine,read_only=args.catalog_config is not None)
+            context={}
+            if args.catalog_config is not None:
+                try:
+                    from .catalog import provision
+                    context=stack.enter_context(provision(engine.root,args.catalog_config,
+                        bundle=args.catalog_bundle,bootstrap=args.catalog_bootstrap,recover=args.catalog_recover))
+                except Exception as e:
+                    # Optional dependency, local paths and verifier diagnostics stay private.
+                    raise ServiceError("CATALOG_UNAVAILABLE") from e
+            service=ManagerService(engine,journal,**context)
+            with UnixServer(args.socket,service) as server:
+                server.serve_forever()
     except KeyboardInterrupt:return 0
     except (ServiceError,InstallError,JobError,TransportError,OSError):
         print("MANAGER_SERVICE_UNAVAILABLE",file=__import__("sys").stderr)
