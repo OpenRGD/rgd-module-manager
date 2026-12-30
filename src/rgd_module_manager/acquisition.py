@@ -49,7 +49,7 @@ def _selection(context, lock_raw, request_raw):
         if paired:
             # Every release, including dependencies, must still be selectable.
             admission, receipt = session.select_published(*key)
-            receipts[key] = digest(encode(receipt))
+            receipts[key] = receipt
         else:
             admission = select_preview(snapshot, *key)
         require(row["admission_sha256"] == digest(encode(admission)), "ADMISSION_BINDING")
@@ -115,7 +115,8 @@ def _report(lock, lock_sha, host, rows, session, receipts):
     if paired:
         evidence = dict(published_sha256=session.published_sha256, timestamp_sha256=session.timestamp_sha256)
         for row in rows:
-            row["publication_receipt_sha256"] = receipts[row["module_id"], row["module_version"]]
+            receipt = receipts[row["module_id"], row["module_version"]]
+            row["publication_receipt_sha256"] = digest(encode(receipt))
     else:
         reasons.insert(0, "PUBLICATION_NOT_COMMITTED")
     if any(r["declared_python"] == "MISMATCH" for r in rows):
@@ -169,13 +170,13 @@ def _verified(*, prefix, config, request, lock, source=None):
         if source != destination:
             require(_read_set(destination, selected) == materials, "RETAINED_BYTES_CHANGED")
         report = _report(plan, lock_sha, host, rows, context["preview_session"], receipts)
-        yield report, materials, host
+        yield report, materials, host, receipts
         _fresh(context)
 
 
 def acquire(*, prefix, config, request, lock, source=None):
     """Explicit source import, or recheck committed materials with no fallback."""
-    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source) as (report, _, _):
+    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source) as (report, _, _, _):
         return report
 
 

@@ -16,7 +16,7 @@ FORMAT = "openrgd.manager-package-closure.v0.1-candidate"
 def review(*, prefix, config, request, lock, host_id, runtimes):
     """Recheck an authenticated acquisition in place without importing packages."""
     with acquisition._verified(prefix=prefix, config=config, request=request, lock=lock) as verified:
-        assessment, materials, host = verified
+        assessment, materials, host, _ = verified
         require(assessment["publication_committed"], "PUBLICATION_REQUIRED")
         env = runtime_lock.local_target(host, host_id)
         inputs = {sha: (pin, path) for sha, pin, path in runtimes}

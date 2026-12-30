@@ -19,6 +19,8 @@ Implemented:
 
 - [Native dependency and isolated runtime review](docs/MOD-DIST-01D.4.md) compares PERIPH and Cognition wheels and records the remaining admission decisions. Native installation stays on hold.
 
+- [Target-specific dependency evidence](docs/MOD-DIST-01D.4A.md) replays the Registry-approved policy on the current host and checks exact native extension hashes offline. No extension is loaded.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.

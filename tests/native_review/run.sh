@@ -49,3 +49,8 @@ else
     cp -- "${5:?supply the reviewed 3.12 PERIPH wheel}" "$work/periph-wheel/"
 fi
 python -IB "$here/replay.py" "$core" "$work" review
+if [[ -n "${RGD_TARGET_CORE:-}" ]]; then
+    export RGD_TARGET_WORK="$work"
+    bash "$here/../../scripts/check_published.sh" "${RGD_TARGET_UPSTREAM:?}" "$core" \
+        "${RGD_TARGET_REGISTRY:?}" "${RGD_TOOL_WHEELS:?}" --target-review
+fi

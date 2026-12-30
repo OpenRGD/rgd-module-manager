@@ -37,7 +37,11 @@ def proofs(filename, wheel, proposal, signed, report):
             "envelope.json": signed["attestation_raw"], "provenance.json": encode(report)}
 
 
-def publish_both(x):
+def ordinary(*args, **kwargs):
+    return publish(**prepare(*args, **kwargs))
+
+
+def publish_both(x, commit):
     """Reuse Registry #13's writer and Core #92's sample. No ledger access in the consumer."""
     x.reserve()
     tools = builder.archives(os.environ["RGD_TOOL_WHEELS"])
@@ -65,12 +69,12 @@ def publish_both(x):
 
     manifests = {**x.manifests, key: inputs["manifest_raw"]}
     empty = initialize_publications(x.ledger, manifests)
-    a = publish(**prepare(x.ledger, manifests, empty, x.key, x.inputs, x.prov,
-                          x.writer_cache, x.catalog, version=3))
+    a = commit(x.ledger, manifests, empty, x.key, x.inputs, x.prov,
+               x.writer_cache, x.catalog, version=3)
     one = outbox(x.ledger, manifests, prior=empty)
     with patch.multiple(trust, NAMESPACE=namespace, ROLE="publisher-" + namespace):
-        b = publish(**prepare(x.ledger, manifests, one, key, inputs, signed, writer, x.catalog,
-                              projection_raw=raw, extra=extra, version=4))
+        b = commit(x.ledger, manifests, one, key, inputs, signed, writer, x.catalog,
+                   projection_raw=raw, extra=extra, version=4)
     both = outbox(x.ledger, manifests, prior=one)
     x.dispose("WITHDRAW", 1)
     withdrawn = outbox(x.ledger, manifests, prior=both)
@@ -88,6 +92,7 @@ def publish_both(x):
 
 class PublishedCase(unittest.TestCase):
     host = staticmethod(fixture_host)
+    commit = staticmethod(ordinary)
 
     @classmethod
     def setUpClass(cls):
@@ -96,7 +101,7 @@ class PublishedCase(unittest.TestCase):
         x = cls.x = preview.AdmissionTests()
         cls.addClassCleanup(x.doCleanups)
         x.setUp()
-        cls.views, cls.receipts, cls.materials = publish_both(x)
+        cls.views, cls.receipts, cls.materials = publish_both(x, cls.commit)
         cls.keys = list(cls.materials)
 
     def setUp(self):
@@ -170,7 +175,7 @@ class PublishedCase(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=os.environ["PAIRED_CONSUMER"])
         command = [sys.executable, "-BO" if sys.flags.optimize else "-B", "-m",
                    "rgd_module_manager." + module, "--prefix", self.prefix, old.CONFIG, self.cfg]
-        if module in ("acquisition", "package_closure"):
+        if module in ("acquisition", "package_closure", "target_review"):
             command.extend(["--request", self.request, "--lock", self.lock])
         p = subprocess.run([*command, *args], env=env, cwd=self.root, capture_output=True, timeout=30)
         if reject:
