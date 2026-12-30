@@ -86,7 +86,9 @@ def publish_both(x):
     return (empty, one, both, withdrawn, revoked), (a, b), data
 
 
-class Paired(unittest.TestCase):
+class PublishedCase(unittest.TestCase):
+    host = staticmethod(fixture_host)
+
     @classmethod
     def setUpClass(cls):
         preview.AdmissionTests.setUpClass()
@@ -134,7 +136,7 @@ class Paired(unittest.TestCase):
         write(folder / "catalog.json", catalog_raw)
         write(folder / "published.json", published)
         config = dict(schema_version=catalog.PAIRED_CONFIG, grants_authority=False,
-                      host=fixture_host(), policy=fixture_policy(self.keys, catalog_id=x.ledger.catalog_id,
+                      host=self.host(), policy=fixture_policy(self.keys, catalog_id=x.ledger.catalog_id,
                                                                ledger_id=x.lid),
                       root_sha256=digest(x.catalog.bootstrap), catalog_sha256=digest(catalog_raw),
                       published_sha256=digest(published), timestamp_sha256=digest(meta["timestamp.json"]))
@@ -168,7 +170,7 @@ class Paired(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=os.environ["PAIRED_CONSUMER"])
         command = [sys.executable, "-BO" if sys.flags.optimize else "-B", "-m",
                    "rgd_module_manager." + module, "--prefix", self.prefix, old.CONFIG, self.cfg]
-        if module == "acquisition":
+        if module in ("acquisition", "package_closure"):
             command.extend(["--request", self.request, "--lock", self.lock])
         p = subprocess.run([*command, *args], env=env, cwd=self.root, capture_output=True, timeout=30)
         if reject:
@@ -182,6 +184,8 @@ class Paired(unittest.TestCase):
         self.assertEqual(answer["installation_eligibility"], "HOLD")
         return answer
 
+
+class Paired(PublishedCase):
     def test_pair_two_publications_same_preview_and_recheck(self):
         self.start(0)
         lock = self.plan()
