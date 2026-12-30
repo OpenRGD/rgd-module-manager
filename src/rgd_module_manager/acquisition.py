@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from itertools import islice
 import os
 from pathlib import Path
@@ -139,8 +140,9 @@ def _report(lock, lock_sha, host, rows, session, receipts):
             "runtime_evaluated": False, "grants_authority": False}
 
 
-def acquire(*, prefix, config, request, lock, source=None):
-    """Explicit source import, or recheck committed materials with no fallback."""
+@contextmanager
+def _verified(*, prefix, config, request, lock, source=None):
+    """Keep the same bytes and catalog lock through the final freshness check."""
     root = inst.trusted_prefix(prefix)
     directory = root / DIRECTORY
     with catalog.provision(root, config) as context:
@@ -167,7 +169,13 @@ def acquire(*, prefix, config, request, lock, source=None):
         if source != destination:
             require(_read_set(destination, selected) == materials, "RETAINED_BYTES_CHANGED")
         report = _report(plan, lock_sha, host, rows, context["preview_session"], receipts)
+        yield report, materials, host
         _fresh(context)
+
+
+def acquire(*, prefix, config, request, lock, source=None):
+    """Explicit source import, or recheck committed materials with no fallback."""
+    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source) as (report, _, _):
         return report
 
 

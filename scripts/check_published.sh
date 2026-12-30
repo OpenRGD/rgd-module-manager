@@ -37,4 +37,5 @@ export PAIRED_SERVICE="$consumer:$upstream/registry_legacy"
 export PYTHONPATH="$consumer:$registry:$registry/tests_admission:$registry/tests_published:$registry/tests_ledger:$registry/tests_trust:$c/source-projection/v0.1.0:$c/source-projection/v0.2.0:$c/build-provenance/v0.2.0"
 for mode in -B -BO; do
     python "$mode" "$root/tests/test_published.py" -v "${@:5}"
+    python "$mode" "$root/tests/test_package_closure.py" -v "${@:5}"
 done
