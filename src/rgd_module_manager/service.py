@@ -145,10 +145,11 @@ def main(argv=None):
     parser.add_argument("--catalog-bundle",help="explicit offline snapshot directory")
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--catalog-bootstrap",action="store_true",help="first enrollment only")
+    mode.add_argument("--catalog-adopt-pair",action="store_true",help="attach the signed publication target of the retained preview")
     mode.add_argument("--catalog-recover",action="store_true",help="recover an interrupted or rejected refresh")
     args=parser.parse_args(argv)
-    if (args.catalog_bootstrap or args.catalog_recover) and args.catalog_bundle is None:
-        parser.error("catalog bootstrap and recovery require --catalog-bundle")
+    if (args.catalog_bootstrap or args.catalog_recover or args.catalog_adopt_pair) and args.catalog_bundle is None:
+        parser.error("catalog bootstrap, adoption and recovery require --catalog-bundle")
     if args.catalog_bundle is not None and args.catalog_config is None:
         parser.error("--catalog-bundle requires --catalog-config")
     try:
@@ -160,7 +161,8 @@ def main(argv=None):
                 try:
                     from .catalog import provision
                     context=stack.enter_context(provision(engine.root,args.catalog_config,
-                        bundle=args.catalog_bundle,bootstrap=args.catalog_bootstrap,recover=args.catalog_recover))
+                        bundle=args.catalog_bundle,bootstrap=args.catalog_bootstrap,recover=args.catalog_recover,
+                        adopt_pair=args.catalog_adopt_pair))
                 except Exception as e:
                     # Optional dependency, local paths and verifier diagnostics stay private.
                     raise ServiceError("CATALOG_UNAVAILABLE") from e

@@ -1,4 +1,4 @@
-"""One private, replaceable snapshot per Manager prefix. No job or release history."""
+"""One private snapshot per Manager prefix, including the signed pair when enrolled."""
 from __future__ import annotations
 
 import base64
@@ -16,9 +16,10 @@ from .preview_client import MAX_BYTES
 
 DIRECTORY = ".rgd-manager-catalog"
 FORMAT = "openrgd.manager-catalog-state.v0.1-candidate"
+PAIRED_FORMAT = "openrgd.manager-catalog-state.v0.2-candidate"
 FILES = ("root", "timestamp", "snapshot", "targets", "catalog")
-# Five bounded byte strings, base64 expansion and a small fixed header.
-STATE_LIMIT = 7 * MAX_BYTES
+# Six bounded byte strings, base64 expansion and a small fixed header.
+STATE_LIMIT = 9 * MAX_BYTES
 
 
 class CatalogError(ValueError):
@@ -51,10 +52,16 @@ def read_file(path, limit=MAX_BYTES):
         return raw
 
 
+def file_names(scope):
+    return FILES + ("published",) if scope.get("paired") else FILES
+
+
 def _encode(scope, files, phase, attempt):
     # Local damage detection. Authority comes from the owner's pins and TUF.
-    data = {"schema_version": FORMAT, "scope": scope, "phase": phase, "attempt": attempt,
-            "files": {k: base64.b64encode(files[k]).decode("ascii") for k in FILES}}
+    require(set(files) == set(file_names(scope)))
+    version = PAIRED_FORMAT if scope.get("paired") else FORMAT
+    data = {"schema_version": version, "scope": scope, "phase": phase, "attempt": attempt,
+            "files": {k: base64.b64encode(v).decode("ascii") for k, v in files.items()}}
     return encode_proposal({"data": data, "sha256": digest(encode_proposal(data))})
 
 
@@ -64,7 +71,8 @@ def load(directory, scope):
     phase, attempt = data["phase"], data["attempt"]
     require(phase in ("ready", "pending", "blocked"))
     require(inst.sha_ok(attempt) if phase == "pending" else attempt is None)
-    files = {k: base64.b64decode(data["files"][k], validate=True) for k in FILES}
+    require(data["scope"] == scope and set(data["files"]) == set(file_names(scope)))
+    files = {k: base64.b64decode(data["files"][k], validate=True) for k in file_names(scope)}
     require(all(0 < len(v) <= MAX_BYTES for v in files.values()))
     # Exact canonical comparison checks the checksum, format, scope and closed
     # shape, including duplicate keys. Never repair a damaged state from input.

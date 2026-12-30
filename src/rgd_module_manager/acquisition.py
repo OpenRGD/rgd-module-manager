@@ -17,6 +17,7 @@ from .operation_contract import PROFILE
 
 DIRECTORY = ".rgd-manager-artifacts"
 FORMAT = "openrgd.manager-artifact-assessment.v0.1-candidate"
+PAIRED_FORMAT = "openrgd.manager-artifact-assessment.v0.2-candidate"
 
 
 def _input(path):
@@ -38,17 +39,25 @@ def _selection(context, lock_raw, request_raw):
     session.verify_lock(lock_raw, host_raw=context["host_raw"],
                         policy_raw=context["policy_raw"], request_raw=request_raw)
     lock = parse(lock_raw)
-    snapshot = parse(session.retained_bytes)
+    paired = isinstance(session, catalog.PublishedSession)
+    snapshot = None if paired else parse(session.retained_bytes)
     selected = {}
+    receipts = {}
     for row in lock["releases"]:
-        admission = select_preview(snapshot, row["module_id"], row["module_version"])
+        key = row["module_id"], row["module_version"]
+        if paired:
+            # Every release, including dependencies, must still be selectable.
+            admission, receipt = session.select_published(*key)
+            receipts[key] = digest(encode(receipt))
+        else:
+            admission = select_preview(snapshot, *key)
         require(row["admission_sha256"] == digest(encode(admission)), "ADMISSION_BINDING")
         name = admission["artifact"]["sha256"][7:]
         require(name not in selected, "AMBIGUOUS_ARTIFACT")
         selected[name] = admission
     require(selected and sum(a["artifact"]["size_bytes"] for a in selected.values()) <= MAX_TOTAL,
             "ARTIFACT_SET_LIMIT")
-    return lock, selected
+    return lock, selected, receipts
 
 
 def _read_set(path, selected):
@@ -96,12 +105,18 @@ def _commit(directory, destination, materials, selected, context):
             inst.fsync_dir(directory)
 
 
-def _report(lock, lock_sha, host, rows):
-    # This profile only consumes Core preview locks. Positive installation
-    # requires a separately negotiated published release and install plan.
-    reasons = ["PUBLICATION_NOT_COMMITTED", "PREVIEW_LOCK_ONLY",
-               "WHEEL_INSTALL_PROFILE_UNAVAILABLE", "HOST_COMPATIBILITY_UNVERIFIED",
+def _report(lock, lock_sha, host, rows, session, receipts):
+    # A private Registry receipt never promotes the advisory lock.
+    paired = isinstance(session, catalog.PublishedSession)
+    reasons = ["PREVIEW_LOCK_ONLY", "WHEEL_INSTALL_PROFILE_UNAVAILABLE", "HOST_COMPATIBILITY_UNVERIFIED",
                "PACKAGE_CLOSURE_UNVERIFIED"]
+    evidence = {}
+    if paired:
+        evidence = dict(published_sha256=session.published_sha256, timestamp_sha256=session.timestamp_sha256)
+        for row in rows:
+            row["publication_receipt_sha256"] = receipts[row["module_id"], row["module_version"]]
+    else:
+        reasons.insert(0, "PUBLICATION_NOT_COMMITTED")
     if any(r["declared_python"] == "MISMATCH" for r in rows):
         reasons.append("PYTHON_VERSION_MISMATCH")
     if any(r["declared_python"] == "UNDECLARED" for r in rows):
@@ -110,14 +125,15 @@ def _report(lock, lock_sha, host, rows):
         reasons.append("PACKAGE_LOCK_REQUIRED")
     if any(r["requires_external"] or r["dynamic_metadata"] for r in rows):
         reasons.append("ADDITIONAL_RUNTIME_REVIEW_REQUIRED")
-    return {"schema_version": FORMAT, "source_kind": "CATALOG_PREVIEW",
+    return {"schema_version": PAIRED_FORMAT if paired else FORMAT,
+            "source_kind": "CATALOG_PUBLISHED" if paired else "CATALOG_PREVIEW", **evidence,
             "catalog_scope": lock["catalog_scope"], "lock_sha256": lock_sha,
             "host_context_sha256": lock["host_context_sha256"],
             "planning_policy_sha256": lock["planning_policy_sha256"],
             "declared_python_version": host["python_version"],
             "acquisition": "VERIFIED", "releases": rows,
             "installation_eligibility": "HOLD", "reasons": reasons,
-            "assessed_install_profile": PROFILE, "publication_committed": False,
+            "assessed_install_profile": PROFILE, "publication_committed": paired,
             "host_compatibility_verified": False, "package_dependencies_resolved": False,
             "installable": False, "installation_performed": False,
             "runtime_evaluated": False, "grants_authority": False}
@@ -129,7 +145,7 @@ def acquire(*, prefix, config, request, lock, source=None):
     directory = root / DIRECTORY
     with catalog.provision(root, config) as context:
         lock_raw = _input(lock)
-        plan, selected = _selection(context, lock_raw, _input(request))
+        plan, selected, receipts = _selection(context, lock_raw, _input(request))
         lock_sha = digest(lock_raw)
         destination = directory / lock_sha[7:]
         host = parse(context["host_raw"])
@@ -150,8 +166,9 @@ def acquire(*, prefix, config, request, lock, source=None):
             _commit(directory, destination, materials, selected, context)
         if source != destination:
             require(_read_set(destination, selected) == materials, "RETAINED_BYTES_CHANGED")
+        report = _report(plan, lock_sha, host, rows, context["preview_session"], receipts)
         _fresh(context)
-        return _report(plan, lock_sha, host, rows)
+        return report
 
 
 def main(argv=None):
