@@ -17,6 +17,8 @@ Implemented:
 
 - [Package dependency closure and host compatibility](docs/MOD-DIST-01D.3.md) checks each published wheel against an isolated, owner-pinned set of local dependencies and the current interpreter. Installation and activation remain on hold.
 
+- [Native dependency and isolated runtime review](docs/MOD-DIST-01D.4.md) compares PERIPH and Cognition wheels and records the remaining admission decisions. Native installation stays on hold.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.

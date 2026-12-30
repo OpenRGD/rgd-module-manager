@@ -89,6 +89,30 @@ jobs:
           persist-credentials: false
       - name: Consume both signed targets and recover the retained publication history
         run: bash scripts/check_published.sh .upstream .upstream/core_published .upstream/registry_published "$RUNNER_TEMP/acquisition-tools"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-periph
+          ref: 7741790b65da1ebbd3ee1127162ab98bc89e4300
+          path: .upstream/periph_review
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-cognition
+          ref: 2ecefcfae8f4c0b9e477d602ae434e1a9a90e94e
+          path: .upstream/cog25
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-cognition
+          ref: af6240d110650c55418c3b1c31d1574799397baa
+          path: .upstream/cog41
+          persist-credentials: false
+      - name: Compare native dependencies and isolated interpreter paths without installing modules
+        if: matrix.python == '3.12'
+        run: bash tests/native_review/run.sh .upstream/core_published .upstream/periph_review .upstream/cog25 .upstream/cog41
       - name: Pinned legacy source and Cargo build smoke
         if: matrix.python == '3.12'
         env:
