@@ -1,0 +1,76 @@
+{
+  "activation": "HOLD",
+  "cognition_observed": {
+    "attrs-26.1.0-py3-none-any.whl": {
+      "bytes": 67548,
+      "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309"
+    },
+    "jsonschema-4.26.0-py3-none-any.whl": {
+      "bytes": 90630,
+      "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
+    },
+    "jsonschema_specifications-2025.9.1-py3-none-any.whl": {
+      "bytes": 18437,
+      "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe"
+    },
+    "referencing-0.37.0-py3-none-any.whl": {
+      "bytes": 26766,
+      "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231"
+    },
+    "rpds_py-0.27.1-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": {
+      "bytes": 384062,
+      "sha256": "50c946f048209e6362e22576baea09193809f87687a95a8db24e5fbdb307b93a"
+    },
+    "rpds_py-2026.5.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": {
+      "bytes": 376280,
+      "sha256": "b6825cc329b290e93c5f6a9be2393118a763f6ccf6abd83704e0c102ca583644"
+    },
+    "typing_extensions-4.15.0-py3-none-any.whl": {
+      "bytes": 44614,
+      "sha256": "f0fa19c6845758ab08074a0cfa8b7aecb71c999ca73d62883bc25cc018c4e548"
+    }
+  },
+  "extensions": {
+    "rpds_py-0.27.1-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": {
+      "bytes": 1033384,
+      "member": "rpds/rpds.cpython-310-x86_64-linux-gnu.so",
+      "sha256": "a8f2bc023ea3c615e5681ec143cf572da274fc28e12b7e3ff2421396fbfc7268"
+    },
+    "rpds_py-0.30.0-cp310-cp310-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": {
+      "bytes": 1054848,
+      "member": "rpds/rpds.cpython-310-x86_64-linux-gnu.so",
+      "sha256": "b9aca4bdddcf9fa735f3ac54ee8c171622169dfbd9c6b195a63fb6887b9f156c"
+    },
+    "rpds_py-2026.5.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": {
+      "bytes": 996056,
+      "member": "rpds/rpds.cpython-312-x86_64-linux-gnu.so",
+      "sha256": "04aebfcf037a1c04deadef6c86601fda7cab01fb0c8d3f05f897ffa7b79b4068"
+    },
+    "rpds_py-2026.9.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl": {
+      "bytes": 1039656,
+      "member": "rpds/rpds.cpython-312-x86_64-linux-gnu.so",
+      "sha256": "1e3c483ab69b4b0637cbcbf0a7e3989e350f8195388724ce4f7d8efe4b6fe05e"
+    }
+  },
+  "grants_authority": false,
+  "installable": false,
+  "roots": {
+    "cog25": {
+      "bytes": 114247,
+      "sha256": "be7a2fe247eb671e01a4ea2ee629b1b3232a66c945296719f068a95b542e933c"
+    },
+    "cog41": {
+      "bytes": 110352,
+      "sha256": "2bd7da13b7cfb0c2479922cd329c0de91d469cd50007466eae6fc23ce8f2639c"
+    },
+    "periph": {
+      "bytes": 24684,
+      "sha256": "29f6f3b8bd0f2b87d511a825634aa0fb928e32ac45ab3af81cae95e3cff37acd"
+    }
+  },
+  "source_sha256": {
+    "cog_ci": "109bbe6306ac33d92fcb317b220d38249a3716ec4291e390056d211be5d62a0f",
+    "periph310": "b987fb73745b379581d602462c9c552c4f17b310bd4f5f71fb62af15e0170169",
+    "periph312": "3d7fa74980dfec84855edc46fffa39c240f50afa87f53686aae8ff6558901e84"
+  }
+}
