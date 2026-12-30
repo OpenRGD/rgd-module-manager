@@ -11,6 +11,8 @@ Implemented:
 
 - Common discovery, exact dependency graph and deterministic Deployment Lock: [EXT-01C.2 planning API](docs/PLANNING.md). No installation authority or automatic fallback.
 
+- [Offline artifact acquisition and eligibility](docs/MOD-DIST-01D.md) verifies a complete wheel set and its signed evidence under an authenticated preview lock. Preview installation stays on hold.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.

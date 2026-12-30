@@ -60,6 +60,21 @@ jobs:
           sparse-checkout: tests_projected
       - name: Bootstrap, restart and recover the independent catalog via the stock service
         run: bash scripts/check_catalog.sh .upstream
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: OpenRGD/openrgd
+          ref: 1d1dd2f4a8a3e9f28ada90943232cae03de122db
+          path: .upstream/core_projected
+          persist-credentials: false
+          sparse-checkout: contracts
+      - name: Verify offline acquisition with the whole-tree and projected Core fixtures
+        run: |
+          tools="$RUNNER_TEMP/acquisition-tools"
+          python -m pip download --only-binary=:all: --no-deps --dest "$tools" \
+            build==1.3.0 pyproject-hooks==1.2.0 packaging==25.0 setuptools==80.9.0 wheel==0.45.1 \
+            'tomli==2.2.1; python_version < "3.11"'
+          python -m pip install --no-index --no-deps --force-reinstall "$tools"/*.whl
+          bash scripts/check_acquisition.sh .upstream .upstream/core_projected "$tools"
       - name: Pinned legacy source and Cargo build smoke
         if: matrix.python == '3.12'
         env:
