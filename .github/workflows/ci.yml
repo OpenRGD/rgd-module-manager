@@ -75,6 +75,20 @@ jobs:
             'tomli==2.2.1; python_version < "3.11"'
           python -m pip install --no-index --no-deps --force-reinstall "$tools"/*.whl
           bash scripts/check_acquisition.sh .upstream .upstream/core_projected "$tools"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: OpenRGD/openrgd
+          ref: a6829a7341213568519210a4ebfd3ae0a0f14f02
+          path: .upstream/core_published
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: OpenRGD/rgd-modules
+          ref: d4eeae581153ec828acdbb2f6b16ec8c9f443e09
+          path: .upstream/registry_published
+          persist-credentials: false
+      - name: Consume both signed targets and recover the retained publication history
+        run: bash scripts/check_published.sh .upstream .upstream/core_published .upstream/registry_published "$RUNNER_TEMP/acquisition-tools"
       - name: Pinned legacy source and Cargo build smoke
         if: matrix.python == '3.12'
         env:

@@ -13,6 +13,8 @@ Implemented:
 
 - [Offline artifact acquisition and eligibility](docs/MOD-DIST-01D.md) verifies a complete wheel set and its signed evidence under an authenticated preview lock. Preview installation stays on hold.
 
+- [Published catalog consumption and recovery](docs/MOD-DIST-01D.2.md) authenticates both Registry targets in one refresh. The existing store retains the exact pair across restarts. Owner inspection and acquisition check current disposition and publication receipts separately from the advisory lock.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.
