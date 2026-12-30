@@ -21,6 +21,8 @@ Implemented:
 
 - [Target-specific dependency evidence](docs/MOD-DIST-01D.4A.md) replays the Registry-approved policy on the current host and checks exact native extension hashes offline. No extension is loaded.
 
+- [Dependency publisher verification](docs/MOD-DIST-01D.4B.md) checks the original producer lock and signed PyPI publisher evidence under the current Registry decision. Installation stays on hold.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.

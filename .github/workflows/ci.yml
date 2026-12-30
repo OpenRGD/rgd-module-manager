@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: d41f3f0f5f923303cf9f2c4e8914ee5d5287d994
+          ref: ece616352209ee1f9f64f92ffa098260dbf3803c
           path: .upstream/registry_published
           persist-credentials: false
       - name: Consume both signed targets and recover the retained publication history
@@ -114,18 +114,22 @@ jobs:
         if: matrix.python == '3.12'
         with:
           repository: OpenRGD/openrgd
-          ref: bc9126e4a1f6b3db5a44429b807c7d71c9e067c9
+          ref: 549d802b2bbdccb3083eaa8b279f75ae3efdb014
           path: .upstream/core_targets
           persist-credentials: false
       - name: Compare native dependencies and isolated interpreter paths without installing modules
         if: matrix.python == '3.12'
         env:
           RGD_TARGET_CORE: .upstream/core_targets
+          RGD_PUBLISHER_PROOFS: ${{ runner.temp }}/publisher-proofs
           RGD_TARGET_UPSTREAM: .upstream
           RGD_TARGET_REGISTRY: .upstream/registry_published
           RGD_TOOL_WHEELS: ${{ runner.temp }}/acquisition-tools
         run: |
-          python -m pip install --only-binary=:all: --no-deps --require-hashes -r "$RGD_TARGET_CORE/contracts/publication-trust/v0.2.0/review-tools.txt"
+          review="$RGD_TARGET_CORE/contracts/publication-trust/v0.3.0"
+          python -m pip install --only-binary=:all: --no-deps --require-hashes -r "$review/review-tools.cp312.lock"
+          PYTHONPATH="$RGD_TARGET_CORE/contracts/module-publication/v0.1.0" \
+            python -B "$review/reviews/prepare.py" "$RGD_PUBLISHER_PROOFS"
           bash tests/native_review/run.sh .upstream/core_published .upstream/periph_review .upstream/cog25 .upstream/cog41
       - name: Pinned legacy source and Cargo build smoke
         if: matrix.python == '3.12'

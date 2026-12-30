@@ -7,7 +7,7 @@ registry="$(cd "$3" && pwd)"
 export RGD_TOOL_WHEELS="$(cd "$4" && pwd)"
 python "$root/scripts/verify_pins.py" "$upstream"
 test "$(git -C "$core" rev-parse HEAD)" = a6829a7341213568519210a4ebfd3ae0a0f14f02
-test "$(git -C "$registry" rev-parse HEAD)" = d41f3f0f5f923303cf9f2c4e8914ee5d5287d994
+test "$(git -C "$registry" rev-parse HEAD)" = ece616352209ee1f9f64f92ffa098260dbf3803c
 for input in "$core" "$registry"; do
     git -C "$input" diff --exit-code HEAD --
     test -z "$(git -C "$input" ls-files --others)"
@@ -38,7 +38,7 @@ export PYTHONPATH="$consumer:$registry:$registry/tests_admission:$registry/tests
 if [[ "${5:-}" == --target-review ]]; then
     : "${RGD_TARGET_WORK:?}"
     target="$(cd "${RGD_TARGET_CORE:?}" && pwd)"
-    test "$(git -C "$target" rev-parse HEAD)" = bc9126e4a1f6b3db5a44429b807c7d71c9e067c9
+    test "$(git -C "$target" rev-parse HEAD)" = 549d802b2bbdccb3083eaa8b279f75ae3efdb014
     git -C "$target" diff --exit-code HEAD -- contracts
     test -z "$(git -C "$target" ls-files --others -- contracts)"
     for name in module-publication publication-trust; do
@@ -49,6 +49,11 @@ if [[ "${5:-}" == --target-review ]]; then
     export PAIRED_CONSUMER="$PAIRED_CONSUMER:$contract"
     for mode in -B -BO; do
         python "$mode" "$root/tests/test_target_review.py" -v
+        if [[ -n "${RGD_PUBLISHER_PROOFS:-}" ]]; then
+            origin="$target/contracts/publication-trust/v0.3.0"
+            PYTHONPATH="$PYTHONPATH:$origin" PAIRED_CONSUMER="$PAIRED_CONSUMER:$origin" \
+                python "$mode" "$root/tests/publisher_replay.py" -v
+        fi
     done
     exit 0
 fi
