@@ -93,7 +93,7 @@ class ProducerInputs(unittest.TestCase):
                               mixed, license_sha256=license_sha)
 
 
-class SignedTargets(PublishedCase):
+class TargetCase(PublishedCase):
     host = staticmethod(local_host)
 
     @classmethod
@@ -141,6 +141,9 @@ class SignedTargets(PublishedCase):
                 "--review-extension-sha256", self.extensions[0],
                 *(arg for item in self.runtimes for arg in ("--runtime", *item))]
 
+
+
+class SignedTargets(TargetCase):
     def test_signed_native_and_pure_reopen(self):
         before = self.state.read_bytes()
         result = target_review.review(**self.params)

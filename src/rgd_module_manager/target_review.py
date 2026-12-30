@@ -21,6 +21,7 @@ from . import acquisition, catalog_store as store, runtime_lock
 from .artifact_evidence import Rejected, require
 
 FORMAT = "openrgd.manager-target-review.v0.1-candidate"
+PUBLISHER_FORMAT = "openrgd.manager-target-review.v0.2-candidate"
 FILES = {"release-policy.json", "evidence.json", "runtime.lock"}
 
 
@@ -41,7 +42,24 @@ def _host(host, host_id, expected):
                 packaging_version=packaging.__version__, host_identity_attested=False)
 
 
-def _review(row, receipt, root, owner_sha, path, python, tags, permitted):
+def _publishers(directory, owner_sha, policy, evidence_raw, lock, root, wheels):
+    # Load the optional verifier only for the explicit D.4B review.
+    import dependency_origin as origin
+
+    private = acquisition._exact_directory(directory / "origin", {
+        "owner-policy.json", "producer.lock", *(filename + ".json" for filename in wheels)})
+    raw = store.read_file(private / "owner-policy.json", MAX_METADATA)
+    owner = origin.checked_policy(raw, owner_sha)
+    expected = [r["evidence_sha256"] for r in parse(policy)["selections"]]
+    require(sorted(expected) == [r["evidence_sha256"] for r in owner["selections"]], "PUBLISHER_SCOPE")
+    producer_lock = store.read_file(private / "producer.lock", MAX_METADATA)
+    proofs = {name: store.read_file(private / (name + ".json"), MAX_METADATA) for name in wheels}
+    result = origin.verify(raw, owner_sha, evidence_raw, producer_lock, root, lock, wheels, proofs)
+    return dict(publisher_review_sha256=digest(encode(result)), producer_lock_sha256=digest(producer_lock),
+                verified_publishers=len(result["verified"]), dependency_build_provenance_verified=False)
+
+
+def _review(row, receipt, root, owner_sha, path, python, tags, permitted, verify_publishers):
     approval = receipt["approval"]
     require(approval["admission_sha256"] == row["admission_sha256"]
             and digest(encode(receipt)) == row["publication_receipt_sha256"], "TARGET_RECEIPT")
@@ -55,9 +73,10 @@ def _review(row, receipt, root, owner_sha, path, python, tags, permitted):
     lock = store.read_file(directory / "runtime.lock", MAX_METADATA)
     require(digest(lock) == claim["runtime_lock_sha256"], "TARGET_LOCK")
     # Use local directory entries only. Even a signed document is never a path authority.
+    files = FILES | {"origin"} if verify_publishers else FILES
     with os.scandir(directory) as entries:
-        names = {e.name for e in islice(entries, len(FILES) + evidence.LIMIT + 1)}
-    wheels = names - FILES
+        names = {e.name for e in islice(entries, len(files) + evidence.LIMIT + 1)}
+    wheels = names - files
     require(len(wheels) <= evidence.LIMIT and wheels == {p["filename"] for p in claim["dependencies"]},
             "TARGET_INVENTORY")
     native = {item["native"]["sha256"] for item in claim["dependencies"] if item["native"]}
@@ -76,7 +95,8 @@ def _review(row, receipt, root, owner_sha, path, python, tags, permitted):
                              license_sha256=claim["source_license_sha256"])
     require(all(tags.intersection(item["tags"]) for item in [result["root"], *result["dependencies"]]),
             "TARGET_LOCAL_TAGS")
-    return dict(module_id=row["module_id"], module_version=row["module_version"],
+    publishers = _publishers(directory, owner_sha, policy, raw, lock, root, payloads) if verify_publishers else {}
+    return dict(**publishers, module_id=row["module_id"], module_version=row["module_version"],
                 admission_sha256=row["admission_sha256"], artifact_sha256=digest(root),
                 publication_receipt_sha256=row["publication_receipt_sha256"],
                 release_policy_sha256=digest(policy), owner_policy_sha256=owner_sha,
@@ -84,8 +104,10 @@ def _review(row, receipt, root, owner_sha, path, python, tags, permitted):
                 dependencies=len(result["dependencies"]), extension_sha256=sorted(native))
 
 
-def review(*, prefix, config, request, lock, host_id, interpreter_sha256, runtimes, extensions=()):
+def review(*, prefix, config, request, lock, host_id, interpreter_sha256, runtimes, extensions=(),
+           verify_publishers=False):
     """Require one policy pin and private directory per acquired artifact."""
+    require(type(verify_publishers) is bool, "PUBLISHER_MODE")
     with acquisition._verified(prefix=prefix, config=config, request=request, lock=lock) as verified:
         assessment, materials, host, receipts = verified
         require(assessment["publication_committed"], "PUBLICATION_REQUIRED")
@@ -103,7 +125,7 @@ def review(*, prefix, config, request, lock, host_id, interpreter_sha256, runtim
             root = materials[sha[7:]][row["artifact"]["filename"]]
             receipt = receipts[row["module_id"], row["module_version"]]
             results.append(_review(row, receipt, root, *supplied[sha], host["python_version"],
-                                   tags, permitted))
+                                   tags, permitted, verify_publishers))
         require(permitted == {sha for r in results for sha in r["extension_sha256"]},
                 "TARGET_NATIVE_POLICY")
         report = dict(schema_version=FORMAT, assessment_sha256=digest(encode(assessment)),
@@ -115,6 +137,14 @@ def review(*, prefix, config, request, lock, host_id, interpreter_sha256, runtim
                       installation_eligibility="HOLD", installable=False, installation_performed=False,
                       activation="HOLD", reasons=["PREVIEW_LOCK_ONLY", "DEPENDENCY_ORIGIN_UNVERIFIED",
                                                   "ISOLATED_ENVIRONMENT_UNVERIFIED"])
+        if verify_publishers:
+            count = sum(row["verified_publishers"] for row in results)
+            require(count == sum(row["dependencies"] for row in results), "PUBLISHER_COUNT")
+            report.update(schema_version=PUBLISHER_FORMAT, verified_publishers=count,
+                          dependency_publishers_verified=count > 0, dependency_build_provenance_verified=False,
+                          reasons=["PREVIEW_LOCK_ONLY", "ISOLATED_ENVIRONMENT_UNVERIFIED"])
+            if count:
+                report["reasons"].append("DEPENDENCY_BUILD_PROVENANCE_UNVERIFIED")
         require(len(encode(report)) <= MAX_METADATA, "TARGET_REPORT_LIMIT")
         return report
 
@@ -128,11 +158,14 @@ def main(argv=None):
     parser.add_argument("--runtime", required=True, action="append", nargs=3,
                         metavar=("ROOT_SHA256", "OWNER_POLICY_SHA256", "DIRECTORY"))
     parser.add_argument("--review-extension-sha256", action="append", default=[])
+    parser.add_argument("--verify-publishers", action="store_true",
+                        help="require the signed publisher policy and all original attestation bundles")
     args = parser.parse_args(argv)
     try:
         report = review(prefix=args.prefix, config=args.catalog_config, request=args.request,
                         lock=args.lock, host_id=args.host_id, interpreter_sha256=args.interpreter_sha256,
-                        runtimes=args.runtime, extensions=args.review_extension_sha256)
+                        runtimes=args.runtime, extensions=args.review_extension_sha256,
+                        verify_publishers=args.verify_publishers)
     except Exception as exc:
         print(str(exc) if isinstance(exc, Rejected) else "TARGET_REJECTED", file=sys.stderr)
         return 2
