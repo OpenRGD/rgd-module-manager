@@ -131,6 +131,43 @@ jobs:
           PYTHONPATH="$RGD_TARGET_CORE/contracts/module-publication/v0.1.0" \
             python -B "$review/reviews/prepare.py" "$RGD_PUBLISHER_PROOFS"
           bash tests/native_review/run.sh .upstream/core_published .upstream/periph_review .upstream/cog25 .upstream/cog41
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/openrgd
+          ref: a1066436aec8e2efc3dc328261d2fb3052c77329
+          path: .upstream/core_cli
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/openrgd
+          ref: 32fd3c2ac5d7766c9871ba10ed938806a41717f1
+          path: .upstream/core_r04
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-modules
+          ref: a8cca7b85eed8acd8d6aae03ed905036b11e0439
+          path: .upstream/registry_cli
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: matrix.python == '3.12'
+        with:
+          repository: OpenRGD/rgd-cognition
+          ref: c0a1f4aea9db3a890079e2c3b3014c50870d33ad
+          path: .upstream/cognition_cli
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        id: cli-target
+        if: matrix.python == '3.12'
+        with:
+          python-version: '3.10.22'
+          update-environment: false
+      - name: Acquire the signed CLI set and probe isolated planning eligibility
+        if: matrix.python == '3.12'
+        run: bash scripts/check_cli_distribution.sh .upstream "$RUNNER_TEMP" "${{ steps.cli-target.outputs.python-path }}"
       - name: Pinned legacy source and Cargo build smoke
         if: matrix.python == '3.12'
         env:

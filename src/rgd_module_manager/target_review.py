@@ -42,60 +42,79 @@ def _host(host, host_id, expected):
                 packaging_version=packaging.__version__, host_identity_attested=False)
 
 
-def _publishers(directory, owner_sha, policy, evidence_raw, lock, root, wheels):
-    # Load the optional verifier only for the explicit D.4B review.
+def _runtime_files(path, verify_publishers, limit):
+    """Read the exact D.4A/B inventory once, including all requested proofs."""
+    directory = store.private(path)
+    files = {name: store.read_file(directory / name, MAX_METADATA) for name in FILES}
+    raw = files["evidence.json"]
+    claim = parse(raw)
+    require(evidence.checked("Evidence", claim) == raw, "TARGET_ENCODING")
+    fixed = FILES | {"origin"} if verify_publishers else FILES
+    with os.scandir(directory) as entries:
+        names = {e.name for e in islice(entries, len(fixed) + evidence.LIMIT + 1)}
+    wheels = names - fixed
+    require(fixed <= names and len(wheels) <= evidence.LIMIT
+            and wheels == {p["filename"] for p in claim["dependencies"]}, "TARGET_INVENTORY")
+    # Only open observed basenames. Never resolve a supplied metadata path.
+    for filename in sorted(wheels):
+        data = store.read_file(directory / filename, min(limit, MAX_ARTIFACT))
+        limit -= len(data)
+        files[filename] = data
+    if verify_publishers:
+        expected = {"owner-policy.json", "producer.lock", *(name + ".json" for name in wheels)}
+        folder = acquisition._exact_directory(directory / "origin", expected)
+        files["origin"] = {name: store.read_file(folder / name, MAX_METADATA) for name in expected}
+    return files
+
+
+def _publishers(files, owner_sha, policy, evidence_raw, lock, root, wheels, *, builder_sha=None):
     import dependency_origin as origin
 
-    private = acquisition._exact_directory(directory / "origin", {
-        "owner-policy.json", "producer.lock", *(filename + ".json" for filename in wheels)})
-    raw = store.read_file(private / "owner-policy.json", MAX_METADATA)
+    raw = files["owner-policy.json"]
     owner = origin.checked_policy(raw, owner_sha)
     expected = [r["evidence_sha256"] for r in parse(policy)["selections"]]
     require(sorted(expected) == [r["evidence_sha256"] for r in owner["selections"]], "PUBLISHER_SCOPE")
-    producer_lock = store.read_file(private / "producer.lock", MAX_METADATA)
-    proofs = {name: store.read_file(private / (name + ".json"), MAX_METADATA) for name in wheels}
+    if builder_sha is not None:
+        require(owner["base_policy_sha256"] == builder_sha, "CLI_OWNER_BUILD")
+    producer_lock = files["producer.lock"]
+    proofs = {name: files[name + ".json"] for name in wheels}
+    if builder_sha is not None:
+        # D.4F retains bytes. Require the exact canonical form committed by
+        # Core's publisher pins so a recheck also detects encoding changes.
+        require(all(encode(parse(raw_proof)) == raw_proof for raw_proof in proofs.values()),
+                "CLI_PROOF_ENCODING")
     result = origin.verify(raw, owner_sha, evidence_raw, producer_lock, root, lock, wheels, proofs)
-    return dict(publisher_review_sha256=digest(encode(result)), producer_lock_sha256=digest(producer_lock),
-                verified_publishers=len(result["verified"]), dependency_build_provenance_verified=False)
+    review = dict(publisher_review_sha256=digest(encode(result)), producer_lock_sha256=digest(producer_lock),
+                  verified_publishers=len(result["verified"]), dependency_build_provenance_verified=False)
+    if builder_sha is not None:
+        review["publisher_review"] = result
+    return review
 
 
-def _review(row, receipt, root, owner_sha, path, python, tags, permitted, verify_publishers):
+def _review(row, receipt, root, owner_sha, files, python, tags, permitted, verify_publishers,
+            *, builder_sha=None):
     approval = receipt["approval"]
     require(approval["admission_sha256"] == row["admission_sha256"]
             and digest(encode(receipt)) == row["publication_receipt_sha256"], "TARGET_RECEIPT")
-    directory = store.private(path)
-    policy = store.read_file(directory / "release-policy.json", MAX_METADATA)
+    policy = files["release-policy.json"]
     pin = evidence.select(policy, approval, owner_sha, python)
-    raw = store.read_file(directory / "evidence.json", MAX_METADATA)
+    raw = files["evidence.json"]
     require(digest(raw) == pin, "TARGET_EVIDENCE")
     claim = parse(raw)
-    require(evidence.checked("Evidence", claim) == raw, "TARGET_ENCODING")
-    lock = store.read_file(directory / "runtime.lock", MAX_METADATA)
+    lock = files["runtime.lock"]
     require(digest(lock) == claim["runtime_lock_sha256"], "TARGET_LOCK")
-    # Use local directory entries only. Even a signed document is never a path authority.
-    files = FILES | {"origin"} if verify_publishers else FILES
-    with os.scandir(directory) as entries:
-        names = {e.name for e in islice(entries, len(files) + evidence.LIMIT + 1)}
-    wheels = names - files
-    require(len(wheels) <= evidence.LIMIT and wheels == {p["filename"] for p in claim["dependencies"]},
-            "TARGET_INVENTORY")
     native = {item["native"]["sha256"] for item in claim["dependencies"] if item["native"]}
     require(native <= permitted, "TARGET_NATIVE_POLICY")
     if native:
         import elftools
         require(elftools.__version__ == "0.32", "TARGET_INSPECTOR")
-    total = len(root)
-    payloads = {}
-    for filename in sorted(wheels):
-        data = store.read_file(directory / filename, MAX_ARTIFACT)
-        total += len(data)
-        require(total <= MAX_TOTAL, "TARGET_BYTES")
-        payloads[filename] = data
+    payloads = {k: v for k, v in files.items() if k.endswith(".whl")}
     result = evidence.verify(raw, pin, row["artifact"]["filename"], root, python, lock, payloads,
                              license_sha256=claim["source_license_sha256"])
     require(all(tags.intersection(item["tags"]) for item in [result["root"], *result["dependencies"]]),
             "TARGET_LOCAL_TAGS")
-    publishers = _publishers(directory, owner_sha, policy, raw, lock, root, payloads) if verify_publishers else {}
+    publishers = _publishers(files["origin"], owner_sha, policy, raw, lock, root, payloads,
+                             builder_sha=builder_sha) if verify_publishers else {}
     return dict(**publishers, module_id=row["module_id"], module_version=row["module_version"],
                 admission_sha256=row["admission_sha256"], artifact_sha256=digest(root),
                 publication_receipt_sha256=row["publication_receipt_sha256"],
@@ -124,7 +143,9 @@ def review(*, prefix, config, request, lock, host_id, interpreter_sha256, runtim
             sha = row["artifact"]["sha256"]
             root = materials[sha[7:]][row["artifact"]["filename"]]
             receipt = receipts[row["module_id"], row["module_version"]]
-            results.append(_review(row, receipt, root, *supplied[sha], host["python_version"],
+            owner, path = supplied[sha]
+            files = _runtime_files(path, verify_publishers, MAX_TOTAL - len(root))
+            results.append(_review(row, receipt, root, owner, files, host["python_version"],
                                    tags, permitted, verify_publishers))
         require(permitted == {sha for r in results for sha in r["extension_sha256"]},
                 "TARGET_NATIVE_POLICY")
