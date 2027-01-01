@@ -145,9 +145,14 @@ def decode(kind, raw):
 
 def verify_proof(raw, jid, plan_raw):
     """Reconstruct the committed review from the journal, including the nonce."""
+    return _proof_binding(raw, jid, plan_raw, decode("Plan", plan_raw))
+
+
+def _proof_binding(raw, jid, plan_raw, plan):
+    """Common digest checks after profile-specific plan validation."""
     proof = decode("Proof", raw)
     review = {k: proof[k] for k in (*BOUND, *CONTEXT, "review_id")}
-    review["plan"] = decode("Plan", plan_raw)
+    review["plan"] = plan
     require(proof["job_id"] == jid and proof["plan_sha256"] == digest(plan_raw)
             and proof["build_scripts"] == (review["plan"]["mode"] == "build")
             and proof["approved_at"] < proof["expires_at"] <= proof["approved_at"] + 300

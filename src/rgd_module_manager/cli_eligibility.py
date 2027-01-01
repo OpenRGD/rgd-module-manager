@@ -1,10 +1,7 @@
 """Owner-only D.4F verification. No source checkout, rebuild or module execution."""
 from dataclasses import dataclass
-from hashlib import sha256
-import os
 from pathlib import Path
 import re
-import stat
 import subprocess
 import tempfile
 
@@ -35,17 +32,11 @@ class Selection:
     extensions: list
 
 
-def _check_interpreter(path, expected):
-    info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid in (0, os.geteuid())
-            and not info.st_mode & 0o022 and os.access(path, os.X_OK), "CLI_INTERPRETER")
-    with path.open("rb") as stream:
-        require(stream.read(4) == b"\x7fELF", "CLI_INTERPRETER")
-        stream.seek(0)
-        actual = sha256()
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            actual.update(block)
-    require(expected == "sha256:" + actual.hexdigest(), "TARGET_INTERPRETER")
+def probe_empty(root, exe, options):
+    """Run only before installing any payload, with the owner's pinned packaging."""
+    probe = Path(__file__).with_name("_isolated_probe.py").resolve(strict=True)
+    args = [root / "bin/python", "-IB", probe, root, exe, Path(packaging.__file__).resolve(strict=True)]
+    return parse(subprocess.run(args, stdout=subprocess.PIPE, **options).stdout)
 
 
 def _probe(prefix, source, host, selection):
@@ -59,7 +50,7 @@ def _probe(prefix, source, host, selection):
             and not exe.is_relative_to(prefix) and not exe.is_relative_to(source)
             and not any((parent / "pyvenv.cfg").exists() for parent in (exe.parent, exe.parent.parent)),
             "CLI_BASE_INTERPRETER")
-    _check_interpreter(exe, selection.interpreter_sha256)
+    inst.check_interpreter(exe, selection.interpreter_sha256, require)
     with tempfile.TemporaryDirectory(dir=prefix, prefix=".cli-probe-") as tmp:
         root = Path(tmp) / "empty"
         env = {"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": tmp}
@@ -67,10 +58,8 @@ def _probe(prefix, source, host, selection):
                        stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
         subprocess.run([exe, "-IBS", "-m", "venv", "--without-pip", "--symlinks", root],
                        stdout=subprocess.DEVNULL, **options)
-        probe = Path(__file__).with_name("_isolated_probe.py").resolve(strict=True)
-        args = [root / "bin/python", "-IB", probe, root, exe, Path(packaging.__file__).resolve(strict=True)]
-        result = parse(subprocess.run(args, stdout=subprocess.PIPE, **options).stdout)
-    _check_interpreter(exe, selection.interpreter_sha256)
+        result = probe_empty(root, exe, options)
+    inst.check_interpreter(exe, selection.interpreter_sha256, require)
     require(result["python"] == host["python_version"] and result["architecture"] == host["architecture"]
             and result["soabi"] == target["soabi"] and result["packaging"] == packaging.__version__ == "25.0",
             "TARGET_HOST")

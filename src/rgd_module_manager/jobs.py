@@ -51,6 +51,10 @@ def valid_id(jid):
 
 def check_receipt(raw,plan_raw):
     p=parse(plan_raw);r=parse(raw)
+    if p["schema_version"]==inst.WHEEL_PLAN:
+        from .wheel_review import receipt
+        need(raw==encode_proposal(receipt(plan_raw)),"JOB_RECEIPT_MISMATCH")
+        return r
     need(type(r) is dict and r.get("schema_version")==inst.RECEIPT
          and r.get("plan_sha256")==digest(plan_raw)
          and all(r.get(k)==p[k] for k in ("module_id","module_version","mode","descriptor_sha256","source_commit"))
@@ -137,8 +141,14 @@ class JobJournal:
         need({"scope_no_update","scope_no_delete","jobs_no_update","jobs_no_delete","events_no_update","events_no_delete","lifecycle_no_update","lifecycle_no_delete"}<=triggers,"JOB_JOURNAL_SCHEMA")
         jobs={r["job_id"]:r for r in db.execute("SELECT * FROM jobs LIMIT ?",(MAX_JOBS+1,))}
         need(len(jobs)<=MAX_JOBS,"JOB_LIMIT")
+        wheel_jobs=[]
         for jid,j in jobs.items():
             valid_id(jid);p=parse(j["plan_raw"])
+            if p["schema_version"]==inst.WHEEL_PLAN:
+                from .wheel_review import audit
+                audit(j,self.root)
+                wheel_jobs.append(jid)
+                continue
             inst.policy_from_bytes(j["policy_raw"]);rq=inst.request_from_bytes(j["request_raw"])
             need(p["schema_version"]==inst.PLAN and p["prefix_sha256"]==inst.prefix_digest(self.root)
                  and p["grants_authority"] is False and j["plan_sha256"]==digest(j["plan_raw"])
@@ -155,6 +165,13 @@ class JobJournal:
             states[jid]=row
         need(set(states)==set(jobs),"JOB_HISTORY_INCOMPLETE")
         need(sum(r["state"] in ("QUEUED","RUNNING","RECOVERY_REQUIRED") for r in states.values())<=1,"JOB_ACTIVE_CONFLICT")
+        for jid in wheel_jobs:
+            from .wheel_review import verify_proof
+            for phase in ("submit","run"):
+                proof=self._operation_proof(db,jid,phase)
+                expected=phase=="submit" or states[jid]["state"] not in ("QUEUED","CANCELLED")
+                need(expected==(proof is not None),"JOB_APPROVAL_HISTORY")
+                if expected:verify_proof(proof,jid,jobs[jid]["plan_raw"])
         return jobs,states,seq
     def _append(self,db,jid,state,reason,receipt=None):
         jobs,states,seq=self._audit(db)
@@ -163,7 +180,8 @@ class JobJournal:
         db.execute("INSERT INTO events VALUES (?,?,?,?,?)",(seq+1,jid,state,reason,receipt))
     def _result(self,j,ev):
         p=parse(j["plan_raw"])
-        return {"schema_version":"openrgd.local-install-job.v0.1-candidate",
+        version="0.2" if p["schema_version"]==inst.WHEEL_PLAN else "0.1"
+        return {"schema_version":f"openrgd.local-install-job.v{version}-candidate",
                 "job_id":j["job_id"],"module_id":p["module_id"],"module_version":p["module_version"],
                 "mode":p["mode"],"plan_sha256":j["plan_sha256"],"state":ev["state"],
                 "reason":ev["reason"],"event_sequence":ev["seq"],
@@ -203,11 +221,31 @@ class JobJournal:
             jobs,states,_=self._audit(db)
             if jid not in jobs:return None
             proofs=[self._operation_proof(db,jid,phase) for phase in ("submit","run")]
-            if any(proofs):
+            if any(proofs) and parse(jobs[jid]["plan_raw"])["schema_version"]!=inst.WHEEL_PLAN:
                 from .operation_contract import verify_proof
                 for proof in proofs:
                     if proof is not None:verify_proof(proof,jid,jobs[jid]["plan_raw"])
             return self._result(jobs[jid],states[jid]),states[jid]["receipt_raw"],*proofs
+    def _approval(self,jid,plan_raw,authorize):
+        if parse(plan_raw)["schema_version"]==inst.WHEEL_PLAN:
+            from .wheel_review import LocalApproval
+            need(type(authorize) is LocalApproval and authorize.engine is self.engine,
+                 "JOB_OPERATOR_APPROVAL_REQUIRED")
+            return authorize.check(jid,plan_raw)
+        return None if authorize is None else authorize()
+
+    def verify_installation(self,jid):
+        """Compare a historical wheel success to current bytes. Never rewrite history."""
+        valid_id(jid)
+        with self._coordinator(),inst.writer_lock(self.root),self._db() as db:
+            jobs,states,_=self._audit(db)
+            need(jid in jobs and states[jid]["state"]=="SUCCEEDED","JOB_NO_RECEIPT")
+            raw=jobs[jid]["plan_raw"]
+            need(parse(raw)["schema_version"]==inst.WHEEL_PLAN,"WHEEL_JOB_REQUIRED")
+            receipt=self.engine.wheel_receipt(raw)
+            need(encode_proposal(receipt)==states[jid]["receipt_raw"],"JOB_RECEIPT_MISMATCH")
+            return receipt
+
     def submit(self,*,job_id,plan_raw,policy_raw,request_raw,confirmation,authorize=None):
         valid_id(job_id)
         with self._coordinator(),self._db(True) as db:
@@ -215,7 +253,7 @@ class JobJournal:
             if job_id in jobs:
                 j=jobs[job_id]
                 proof=self._operation_proof(db,job_id,"submit")
-                need(proof==(None if authorize is None else authorize()),"JOB_IDEMPOTENCY_CONFLICT")
+                need(proof==self._approval(job_id,j["plan_raw"],authorize),"JOB_IDEMPOTENCY_CONFLICT")
                 need((plan_raw,policy_raw,request_raw)==(j["plan_raw"],j["policy_raw"],j["request_raw"])
                      and confirmation==inst.approval_phrase(j["plan_raw"]),"JOB_IDEMPOTENCY_CONFLICT")
                 return self._result(j,states[job_id])
@@ -225,7 +263,8 @@ class JobJournal:
             expected=self.engine.prepare(policy_raw=policy_raw,request_raw=request_raw)
             need(plan_raw==expected and confirmation==inst.approval_phrase(expected),"JOB_APPROVAL_MISMATCH")
             db.execute("INSERT INTO jobs VALUES (?,?,?,?,?)",(job_id,digest(plan_raw),plan_raw,policy_raw,request_raw))
-            if authorize is not None:self._record_proof(db,job_id,"submit",authorize())
+            proof=self._approval(job_id,expected,authorize)
+            if authorize is not None:self._record_proof(db,job_id,"submit",proof)
             db.execute("INSERT INTO events VALUES (?,?,?,?,NULL)",(seq+1,job_id,"QUEUED","EXPLICIT_SUBMISSION"))
         return self.get(job_id)
     def cancel(self,jid):
@@ -243,7 +282,9 @@ class JobJournal:
             orphan=inst.exists(final.parent) and any(x.name.startswith(inst.STAGE_PREFIX) for x in final.parent.iterdir())
             if orphan:return "RECOVERY_REQUIRED","AMBIGUOUS_LOCAL_STATE",None
             if inst.exists(final):
-                r=encode_proposal(self.engine.receipt(*key))
+                receipt=(self.engine.wheel_receipt(j["plan_raw"]) if p["schema_version"]==inst.WHEEL_PLAN
+                         else self.engine.receipt(*key))
+                r=encode_proposal(receipt)
                 check_receipt(r,j["plan_raw"])
                 # Recover durable directory entry after possible lost ACK.
                 inst.fsync_dir(final.parent)
@@ -273,11 +314,17 @@ class JobJournal:
                 need(self.engine.prepare(policy_raw=policy_raw,request_raw=request_raw)==j["plan_raw"],"JOB_PLAN_CHANGED")
                 proof=self._operation_proof(db,jid,"submit")
                 need((proof is None)==(authorize is None),"JOB_OPERATOR_APPROVAL_REQUIRED")
-                if authorize is not None:self._record_proof(db,jid,"run",authorize())
+                execution=self._approval(jid,j["plan_raw"],authorize)
                 self._append(db,jid,"RUNNING","EXPLICIT_RUN")
+                if authorize is not None:self._record_proof(db,jid,"run",execution)
             if on_running is not None:on_running()
             failure=False
-            try:self.engine.apply(plan_raw=j["plan_raw"],policy_raw=policy_raw,request_raw=request_raw,confirmation=confirmation)
+            try:
+                if parse(j["plan_raw"])["schema_version"]==inst.WHEEL_PLAN:
+                    self.engine._apply_wheels(j,authorize)
+                else:
+                    self.engine.apply(plan_raw=j["plan_raw"],policy_raw=policy_raw,request_raw=request_raw,
+                                      confirmation=confirmation)
             except inst.InstallError:
                 failure=True
             self._finish(jid,j,failure=failure)
