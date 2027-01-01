@@ -139,15 +139,25 @@ def _requirements(headers, python_version):
 
 def assess(admission, files, python_version):
     """Verify exact bytes first, then inspect the inert archive and signed evidence."""
+    raw = _committed_wheel(admission, files)
+    proposal = files["proposal.json"]
+    claim = parse(proposal)["source_claim"]
+    report = _provenance(admission, claim, files)
+    headers = _inspect(admission, claim, proposal, raw)
+    return _assessment(admission, report, claim, headers, python_version)
+
+
+def _committed_wheel(admission, files):
     art = admission["artifact"]
     raw = files[art["filename"]]
     verify_preview_artifact(admission, raw)
     for name, field in PROOFS.items():
         require(digest(files[name]) == admission[field], "EVIDENCE_DIGEST")
-    proposal = files["proposal.json"]
-    claim = parse(proposal)["source_claim"]
-    report = _provenance(admission, claim, files)
-    headers = _inspect(admission, claim, proposal, raw)
+    return raw
+
+
+def _assessment(admission, report, claim, headers, python_version):
+    art = admission["artifact"]
     return {
         "module_id": admission["module_id"], "module_version": admission["module_version"],
         "admission_sha256": digest(encode(admission)), "artifact": art,

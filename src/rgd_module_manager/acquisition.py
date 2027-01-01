@@ -61,30 +61,55 @@ def _selection(context, lock_raw, request_raw):
     return lock, selected, receipts
 
 
-def _read_set(path, selected):
+def _size(files):
+    return sum(_size(v) if isinstance(v, dict) else len(v) for v in files.values())
+
+
+def _read_set(path, selected, *, cli=False):
     path = _exact_directory(path, set(selected))
     result = {}
     total = 0
+    proofs = set(PROOFS)
+    if cli:
+        from .cli_eligibility import DECLARATION
+        proofs.update(DECLARATION)
     for name, admission in selected.items():
         art = admission["artifact"]
         filename = art["filename"]
         # The catalog schema bounds the basename. Require the exact directory
         # inventory before opening any member, including owner-supplied proofs.
-        folder = _exact_directory(path / name, set(PROOFS) | {filename})
+        names = proofs | {filename}
+        folder = _exact_directory(path / name, names | {"runtime"} if cli else names)
         files = {filename: store.read_file(folder / filename, art["size_bytes"])}
-        for proof in PROOFS:
+        for proof in proofs:
             files[proof] = store.read_file(folder / proof)
-        total += sum(map(len, files.values()))
+        if cli:
+            from .target_review import _runtime_files
+            files["runtime"] = _runtime_files(folder / "runtime", True, MAX_TOTAL - total - _size(files))
+        total += _size(files)
         require(total <= MAX_TOTAL, "ARTIFACT_SET_LIMIT")
         result[name] = files
     return result
+
+
+def _stage_files(folder, files):
+    # The only nested directories are the exact runtime and origin inventories.
+    for name, raw in files.items():
+        path = folder / name
+        if isinstance(raw, dict):
+            path.mkdir(mode=0o700)
+            _stage_files(path, raw)
+        else:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as stream:
+                stream.write(raw)
 
 
 def _fresh(context):
     require(context["preview_valid"](), "CATALOG_EXPIRED")
 
 
-def _commit(directory, destination, materials, selected, context):
+def _commit(directory, destination, materials, selected, context, *, cli=False):
     # Reuse the Manager's local writer and atomic no-replace implementation.
     # This area never contains installed modules or executable entry points.
     with inst.writer_lock(directory.parent):
@@ -92,15 +117,9 @@ def _commit(directory, destination, materials, selected, context):
         store.private(directory)
         with tempfile.TemporaryDirectory(dir=directory, prefix=".pending-") as tmp:
             stage = Path(tmp)
-            for name, files in materials.items():
-                folder = stage / name
-                folder.mkdir(mode=0o700)
-                for filename, raw in files.items():
-                    fd = os.open(folder / filename, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
-                    with os.fdopen(fd, "wb") as stream:
-                        stream.write(raw)
+            _stage_files(stage, materials)
             inst.sync_stage(stage)
-            require(_read_set(stage, selected) == materials, "STAGED_BYTES_CHANGED")
+            require(_read_set(stage, selected, cli=cli) == materials, "STAGED_BYTES_CHANGED")
             _fresh(context)
             inst.publish_noreplace(stage, destination)
             inst.fsync_dir(directory)
@@ -142,7 +161,7 @@ def _report(lock, lock_sha, host, rows, session, receipts):
 
 
 @contextmanager
-def _verified(*, prefix, config, request, lock, source=None):
+def _verified(*, prefix, config, request, lock, source=None, cli=None):
     """Keep the same bytes and catalog lock through the final freshness check."""
     root = inst.trusted_prefix(prefix)
     directory = root / DIRECTORY
@@ -161,23 +180,30 @@ def _verified(*, prefix, config, request, lock, source=None):
             source = destination
         else:
             require(not Path(source).is_relative_to(root), "ARTIFACT_SOURCE_OVERLAP")
-        materials = _read_set(source, selected)
-        rows = [assess(admission, materials[name], host["python_version"])
-                for name, admission in selected.items()]
+        if cli is not None:
+            require(receipts and len(receipts) == len(selected), "PUBLICATION_REQUIRED")
+        materials = _read_set(source, selected, cli=cli is not None)
+        session = context["preview_session"]
+        if cli is not None:
+            from .cli_eligibility import assess_set
+            report = assess_set(root, source, plan, lock_sha, selected, materials, host, session, receipts, cli)
+        else:
+            rows = [assess(admission, materials[name], host["python_version"])
+                    for name, admission in selected.items()]
+            report = _report(plan, lock_sha, host, rows, session, receipts)
         _fresh(context)
         if not exists:
-            _commit(directory, destination, materials, selected, context)
+            _commit(directory, destination, materials, selected, context, cli=cli is not None)
         if source != destination:
-            require(_read_set(destination, selected) == materials, "RETAINED_BYTES_CHANGED")
-        report = _report(plan, lock_sha, host, rows, context["preview_session"], receipts)
+            require(_read_set(destination, selected, cli=cli is not None) == materials, "RETAINED_BYTES_CHANGED")
         yield report, materials, host, receipts
         _fresh(context)
 
 
-def acquire(*, prefix, config, request, lock, source=None):
+def acquire(*, prefix, config, request, lock, source=None, cli=None):
     """Explicit source import, or recheck committed materials with no fallback."""
-    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source) as (report, _, _, _):
-        return report
+    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source, cli=cli) as verified:
+        return verified[0]
 
 
 def main(argv=None):
@@ -187,10 +213,24 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source", type=Path, help="private, complete offline input directory")
     mode.add_argument("--recheck", action="store_true", help="reverify the retained set only")
+    parser.add_argument("--isolated-cli", type=Path, metavar="TARGET_PYTHON",
+                        help="require a published CLI set and probe a pinned empty interpreter environment")
+    parser.add_argument("--host-id")
+    parser.add_argument("--interpreter-sha256")
+    parser.add_argument("--cli-policy", action="append", nargs=2, metavar=("ROOT_SHA256", "OWNER_POLICY_SHA256"))
+    parser.add_argument("--review-extension-sha256", action="append")
     args = parser.parse_args(argv)
     try:
+        cli = None
+        if args.isolated_cli is not None:
+            from .cli_eligibility import Selection
+            cli = Selection(args.isolated_cli, args.interpreter_sha256, args.host_id,
+                            args.cli_policy or [], args.review_extension_sha256 or [])
+        else:
+            require(all(item is None for item in (args.host_id, args.interpreter_sha256, args.cli_policy,
+                                                  args.review_extension_sha256)), "CLI_MODE_REQUIRED")
         report = acquire(prefix=args.prefix, config=args.catalog_config, request=args.request,
-                         lock=args.lock, source=args.source)
+                         lock=args.lock, source=args.source, cli=cli)
         raw = encode(report)
     except Exception as exc:
         # Never disclose paths, package contents or untrusted verifier messages.
