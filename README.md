@@ -15,13 +15,17 @@ Implemented:
 
 - [Published catalog consumption and recovery](docs/MOD-DIST-01D.2.md) authenticates both Registry targets in one refresh. The existing store retains the exact pair across restarts. Owner inspection and acquisition check current disposition and publication receipts separately from the advisory lock.
 
-- [Package dependency closure and host compatibility](docs/MOD-DIST-01D.3.md) checks each published wheel against an isolated, owner-pinned set of local dependencies and the current interpreter. Installation and activation remain on hold.
+- [Package dependency closure and host compatibility](docs/MOD-DIST-01D.3.md) checks each published wheel against an isolated, owner-pinned set of local dependencies and the current interpreter. Standalone closure checks authorize no installation.
 
-- [Native dependency and isolated runtime review](docs/MOD-DIST-01D.4.md) compares PERIPH and Cognition wheels and records the remaining admission decisions. Native installation stays on hold.
+- [Native dependency and isolated runtime review](docs/MOD-DIST-01D.4.md) compares PERIPH and Cognition wheels and records the remaining admission decisions. Static evidence alone grants no permission to load native code.
 
 - [Target-specific dependency evidence](docs/MOD-DIST-01D.4A.md) replays the Registry-approved policy on the current host and checks exact native extension hashes offline. No extension is loaded.
 
-- [Dependency publisher verification](docs/MOD-DIST-01D.4B.md) checks the original producer lock and signed PyPI publisher evidence under the current Registry decision. Installation stays on hold.
+- [Dependency publisher verification](docs/MOD-DIST-01D.4B.md) checks the original producer lock and signed PyPI publisher evidence under the current Registry decision. Publisher evidence alone grants no permission to install.
+
+- [Authenticated CLI acquisition](docs/MOD-DIST-01D.4F.md) retains the published closure and checks isolated planning eligibility against a pinned base interpreter.
+
+- [Authorized isolated wheel installation and recovery](docs/MOD-DIST-01D.4G.md) uses the local Manager operator, InstallationEngine and JobJournal for a single published CLI in a private prefix. The installed environment remains inactive. The existing network profiles exclude wheel jobs.
 
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 

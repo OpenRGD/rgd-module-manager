@@ -161,8 +161,10 @@ def _report(lock, lock_sha, host, rows, session, receipts):
 
 
 @contextmanager
-def _verified(*, prefix, config, request, lock, source=None, cli=None):
+def _verified(*, prefix, config, request, lock, source=None, cli=None, commit_guard=False):
     """Keep the same bytes and catalog lock through the final freshness check."""
+    if commit_guard:
+        require(cli is not None and source is None, "RECHECK_REQUIRED")
     root = inst.trusted_prefix(prefix)
     directory = root / DIRECTORY
     with catalog.provision(root, config) as context:
@@ -196,7 +198,16 @@ def _verified(*, prefix, config, request, lock, source=None, cli=None):
             _commit(directory, destination, materials, selected, context, cli=cli is not None)
         if source != destination:
             require(_read_set(destination, selected, cli=cli is not None) == materials, "RETAINED_BYTES_CHANGED")
-        yield report, materials, host, receipts
+
+        def recheck():
+            require(_input(lock) == lock_raw and _read_set(destination, selected, cli=True) == materials,
+                    "RETAINED_BYTES_CHANGED")
+            _fresh(context)
+
+        if commit_guard:
+            yield report, materials, recheck
+        else:
+            yield report, materials, host, receipts
         _fresh(context)
 
 

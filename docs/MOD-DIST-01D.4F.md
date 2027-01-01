@@ -3,7 +3,7 @@
 The Manager can retain one published on-demand CLI set and assess it for
 **isolated installation planning**. A successful assessment still reports
 `installation_eligibility=HOLD`, `installable=false`, `grants_authority=false`
-and `activation=HOLD`. There is no wheel operation in InstallationEngine yet.
+and `activation=HOLD`. The separate [D.4G owner operation](MOD-DIST-01D.4G.md) rechecks the full evidence and requires an approved installation plan.
 The assessment cannot be submitted as an install request or approval.
 
 ## Boundaries and exact inputs
@@ -112,7 +112,7 @@ pinned inputs. It uses its own runner inventory and disposable signatures.
 
 The [COG decision](https://github.com/OpenRGD/rgd-cognition/issues/2#issuecomment-8289501341)
 remains independent. A real release needs the producer designation, trusted
-builder, reservation and D.4E approvals. A future operation must revalidate
+builder, reservation and D.4E approvals. The owner operation must revalidate
 all inputs under InstallationEngine, bind the exact destination and effects
 to human approval, and preserve idempotency, interruption recovery and
 receipts through JobJournal. Startup, provider access and robot operations

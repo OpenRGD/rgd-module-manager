@@ -20,7 +20,7 @@ PIN = digest(PYTHON.read_bytes())
 KEY = registry.KEY
 
 
-class CliAcquisition(PublishedCase):
+class CliCase(PublishedCase):
     @classmethod
     def setUpClass(cls):
         # Reuse the exact D.4E writer and its D.4D source, proof and signing fixtures.
@@ -103,6 +103,8 @@ class CliAcquisition(PublishedCase):
     def acquire(self, **overrides):
         return acquisition.acquire(**self.kw, source=self.source, cli=replace(self.selection, **overrides))
 
+
+class CliAcquisition(CliCase):
     def test_exact_release_and_independent_recheck(self):
         self.cli("acquisition", *self.options(), "--source", self.source, reject=True)
         self.assertFalse(self.dest.exists())

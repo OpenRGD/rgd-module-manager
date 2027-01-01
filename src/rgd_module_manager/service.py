@@ -12,7 +12,7 @@ from service_contract import ABIError,decode,response,METHODS,REQUIRED_METHODS,M
 from planning_contract import PlanningError,decode as decode_planning,validate_lock
 from .discovery import discover_legacy,exact_status
 from .legacy import LegacyReader,ManagerError
-from .installation import InstallationEngine,InstallError
+from .installation import InstallationEngine,InstallError,WHEEL_MODE
 from .jobs import JobJournal,JobError
 from .lifecycle import Lifecycle
 
@@ -78,11 +78,14 @@ class ManagerService:
                     "catalog_scope":d["catalog_scope"],"entry":row}
         if method=="jobs.list":
             rows=[r for r in self._journal.list()
-                  if p["after_job_id"] is None or r["job_id"]>p["after_job_id"]]
+                  if r["mode"]!=WHEEL_MODE and (p["after_job_id"] is None or r["job_id"]>p["after_job_id"])]
             page=rows[:p["limit"]]
             return {"jobs":page,"next_after_job_id":page[-1]["job_id"] if len(rows)>len(page) else None}
         if method=="jobs.get":
-            try:return self._journal.get(p["job_id"])
+            try:
+                row=self._journal.get(p["job_id"])
+                if row["mode"]==WHEEL_MODE:raise ServiceError("NOT_FOUND")
+                return row
             except JobError as e:
                 if str(e)=="JOB_NOT_FOUND":raise ServiceError("NOT_FOUND") from e
                 raise

@@ -55,7 +55,9 @@ export RGD_CAPTURE="$registry/tests_projected/independent-preview.json"
 export PYTHONPATH="$shared/release-admission/v0.1.0:$PAIRED_CONSUMER:$registry:$registry/tests_admission:$registry/tests_published:$registry/tests_ledger:$registry/tests_trust"
 python -B "$build/conformance.py" "$cog" "$work/reference"
 for mode in -B -BO; do
-    python "$mode" "$root/tests/cli_acquisition.py" "$work/observed" "$cog" \
-        "$work/reference"/rgd_cognition-*.whl "$work/tools" "$runner/publisher-proofs" \
-        "$root" "$upstream/core_published"
+    for suite in cli_acquisition wheel_install; do
+        python "$mode" "$root/tests/$suite.py" "$work/observed" "$cog" \
+            "$work/reference"/rgd_cognition-*.whl "$work/tools" "$runner/publisher-proofs" \
+            "$root" "$upstream/core_published"
+    done
 done

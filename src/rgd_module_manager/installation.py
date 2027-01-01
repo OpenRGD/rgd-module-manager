@@ -1,7 +1,7 @@
-"""EXT-01C.3 candidate legacy installation engine, private Linux roots only.
+"""Manager installation engine, private Linux roots only.
 
-Trusted local maintainer policy and pinned legacy catalog are required. This is
-NOT the installer for EXT-01C.2 preview locks, a sandbox, or a runtime grant.
+The legacy and journal-only, published wheel profiles use distinct inputs.
+Neither an advisory lock nor a local installation grants runtime authority.
 """
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import ctypes
 import datetime
 import errno
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ import re
 import shutil
 import stat
 import tempfile
+from uuid import uuid4
 from contextlib import contextmanager
 
 from proposal import parse, digest, encode_proposal, ProposalError
@@ -25,6 +27,8 @@ POLICY="openrgd.legacy-install-policy.v0.1-candidate"
 REQUEST="openrgd.legacy-install-request.v0.1-candidate"
 PLAN="openrgd.legacy-install-plan.v0.1-candidate"
 RECEIPT="openrgd.legacy-install-receipt.v0.1-candidate"
+WHEEL_PLAN="openrgd.isolated-wheel-plan.v0.1-candidate"
+WHEEL_MODE="isolated_wheel"
 MODES=("source_only","build")
 HEX=re.compile(r"sha256:[a-f0-9]{64}")
 STAGE_PREFIX=".rgd-manager-stage-"
@@ -51,6 +55,20 @@ def exact_key(mid,version):
 
 def sha_ok(v):
     return type(v) is str and HEX.fullmatch(v) is not None
+
+def check_interpreter(path, expected, check=require):
+    """Shared base ELF pin for the acquisition probe and installed inventory."""
+    info = path.lstat()
+    check(stat.S_ISREG(info.st_mode) and info.st_uid in (0, os.geteuid())
+            and not info.st_mode & 0o022 and os.access(path, os.X_OK), "CLI_INTERPRETER")
+    with path.open("rb") as stream:
+        check(stream.read(4) == b"\x7fELF", "CLI_INTERPRETER")
+        stream.seek(0)
+        actual = sha256()
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            actual.update(block)
+    check(expected == "sha256:" + actual.hexdigest(), "TARGET_INTERPRETER")
+
 
 def policy_from_bytes(raw):
     p=shape(raw,("schema_version","prefix_sha256","allowed_releases",
@@ -151,7 +169,7 @@ def remove_build_dir(path):
         require(stat.S_ISDIR(path.lstat().st_mode),"UNSAFE_BUILD_DIRECTORY")
         shutil.rmtree(path)
 
-def sync_stage(stage):
+def sync_stage(stage,*,interpreter=None):
     # Fsync regular files and directory entries bottom-up. No symlink/special
     # file traversal. Private stable staging root, local filesystem required.
     def fail_walk(error):
@@ -162,6 +180,9 @@ def sync_stage(stage):
             require(stat.S_ISDIR((path/name).lstat().st_mode),"UNSAFE_STAGE_ENTRY")
         for name in files:
             f=path/name
+            if interpreter is not None and f==stage/"env/bin/python":
+                require(os.readlink(f)==str(interpreter),"UNSAFE_STAGE_ENTRY")
+                continue  # Sync the link via its directory. Never follow it here.
             require(stat.S_ISREG(f.lstat().st_mode),"UNSAFE_STAGE_ENTRY")
             fd=os.open(f,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             try:os.fsync(fd)
@@ -184,20 +205,30 @@ def publish_noreplace(stage,final):
 def approval_phrase(plan_raw):
     try:p=parse(plan_raw)
     except ProposalError as e:raise InstallError("INSTALL_PLAN_INVALID") from e
-    require(type(p) is dict and p.get("schema_version")==PLAN,"INSTALL_PLAN_INVALID")
+    require(type(p) is dict and p.get("schema_version") in (PLAN,WHEEL_PLAN),"INSTALL_PLAN_INVALID")
     return f'INSTALL {p["module_id"]}@{p["module_version"]} {p["mode"]} {digest(plan_raw)}'
 
 class InstallationEngine:
-    """Trusted local legacy-only adapter; no public HTTP/CLI install surface."""
+    """Trusted local adapter. Only the journal can commit the wheel profile."""
     def __init__(self,prefix,*,backend=None,isolated_stage=False):
         self.root=trusted_prefix(prefix)
         self._isolated_stage=isolated_stage
+        self._instance=uuid4().hex
+        self._wheel_source=None
         if backend is None:
             from rgd_registry import core as backend
         require(backend.CONTRACT_VERSION==native.CONTRACT_VERSION,"LEGACY_CONTRACT_UNSUPPORTED")
         self._backend=backend
 
+    @classmethod
+    def for_wheels(cls,prefix,source=None):
+        """Pass no source to reopen historical jobs without the Registry or inbox."""
+        engine=cls(prefix,backend=native)
+        engine._wheel_source=source
+        return engine
+
     def _descriptor(self,mid,version):
+        require(self._backend is not native,"LEGACY_BACKEND_REQUIRED")
         exact_key(mid,version)
         try:
             item=self._backend.entry(mid,version)
@@ -231,7 +262,11 @@ class InstallationEngine:
         return encode_proposal(plan),item,final
 
     def prepare(self,*,policy_raw,request_raw):
-        """No filesystem writes, Git or Cargo. Returns exact local plan bytes."""
+        """Exact local plan bytes. The wheel profile probes a disposable empty env."""
+        if self._wheel_source is not None:
+            from .wheel_stage import verified
+            with verified(self.root,self._wheel_source,policy_raw,request_raw) as bundle:
+                return bundle.plan
         try:return self._prepare(policy_raw,request_raw)[0]
         except OSError as e:raise InstallError("INSTALL_STORAGE_FAILURE") from e
 
@@ -286,6 +321,36 @@ class InstallationEngine:
         sync_stage(stage)
         return receipt
 
+    @contextmanager
+    def _staging(self,item):
+        """Caller holds writer_lock. Clean only the stage allocated by this call."""
+        final=inspect_parents(self.root,item,create=True)
+        stage=Path(tempfile.mkdtemp(prefix=STAGE_PREFIX,dir=final.parent))
+        try:
+            yield stage
+            publish_noreplace(stage,final)
+            try:fsync_dir(final.parent)
+            except OSError as e:raise InstallError("COMMIT_OUTCOME_UNKNOWN_INSPECT") from e
+        finally:
+            if exists(stage):shutil.rmtree(stage)
+
+    def _apply_wheels(self,job,approval):
+        from .wheel_stage import stage_wheels,verified
+        with verified(self.root,self._wheel_source,job["policy_raw"],job["request_raw"]) as bundle:
+            with writer_lock(self.root):
+                require(bundle.plan==job["plan_raw"],"INSTALL_PLAN_CHANGED")
+                plan=parse(bundle.plan)
+                item=dict(id=plan["module_id"],version=plan["module_version"])
+                with self._staging(item) as stage:
+                    stage_wheels(stage,bundle)
+                    bundle.recheck()
+                    approval.check(job["job_id"],bundle.plan)
+
+    def wheel_receipt(self,plan_raw):
+        """Read current files against independent journal bytes, without a live review."""
+        from .wheel_stage import inspect_install
+        return inspect_install(self.root,plan_raw)
+
     def apply(self,*,plan_raw,policy_raw,request_raw,confirmation):
         """Recompute exact approved plan, then stage and commit once.
 
@@ -298,31 +363,24 @@ class InstallationEngine:
         with writer_lock(self.root):
             expected,item,_=self._prepare(policy_raw,request_raw)
             require(expected==plan_raw,"INSTALL_PLAN_CHANGED")
-            final=inspect_parents(self.root,item,create=True)
-            stage=Path(tempfile.mkdtemp(prefix=STAGE_PREFIX,dir=final.parent))
-            # No automatic deletion of stages from another process or run.
             try:
-                mode=parse(plan_raw)["mode"]
-                if self._isolated_stage:
-                    from .install_worker import stage_in_process
-                    receipt=stage_in_process(stage,plan_raw)
-                else:
-                    receipt=self._stage(item,stage,plan_raw,mode)
-                # Re-read selected exact catalog and host before the commit.
-                require(digest(encode_proposal(self._descriptor(item["id"],item["version"])))==
-                        receipt["descriptor_sha256"],"INSTALL_DESCRIPTOR_CHANGED")
-                require(native._host()==parse(plan_raw)["host_profile"],"INSTALL_HOST_CHANGED")
-                publish_noreplace(stage,final)
-                try:fsync_dir(final.parent)
-                except OSError as e:raise InstallError("COMMIT_OUTCOME_UNKNOWN_INSPECT") from e
+                with self._staging(item) as stage:
+                    mode=parse(plan_raw)["mode"]
+                    if self._isolated_stage:
+                        from .install_worker import stage_in_process
+                        receipt=stage_in_process(stage,plan_raw)
+                    else:
+                        receipt=self._stage(item,stage,plan_raw,mode)
+                    # Re-read selected exact catalog and host before the commit.
+                    require(digest(encode_proposal(self._descriptor(item["id"],item["version"])))==
+                            receipt["descriptor_sha256"],"INSTALL_DESCRIPTOR_CHANGED")
+                    require(native._host()==parse(plan_raw)["host_profile"],"INSTALL_HOST_CHANGED")
                 return receipt
             except native.RegistryError as e:
                 raise InstallError("LEGACY_STAGE_REJECTED") from e
             except (OSError,ValueError,TypeError,KeyError) as e:
                 if isinstance(e,InstallError):raise
                 raise InstallError("INSTALL_STAGE_FAILED") from e
-            finally:
-                if exists(stage):shutil.rmtree(stage)
 
     def status(self,module_id,module_version):
         """Local digest status only; redacts executable path."""
