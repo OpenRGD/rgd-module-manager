@@ -31,43 +31,52 @@ def inspect(*, prefix, config, selection, policy_raw, manifest_raw, descriptor_b
     Rebuild the exact signed materials, including companion evidence. No
     resolution, acquisition, runtime imports, installation or journal calls.
     """
-    need(type(selection) is Selection, "APPLICATION_SELECTION_REQUIRED")
     with provision(prefix, config) as context:
-        session = context["preview_session"]
-        need(isinstance(session, PublishedSession), "APPLICATION_PUBLISHED_SESSION_REQUIRED")
-        admission, receipt = session.select_published(selection.module_id, selection.module_version)
-        need(digest(encode(receipt)) == selection.receipt_sha256, "APPLICATION_RECEIPT_PIN")
-        need(type(decision_raw) is bytes and 0 < len(decision_raw) <= MAX_METADATA
-             and digest(decision_raw) == selection.decision_sha256 == admission["inspection_sha256"]
-             and type(resolution_raw) is bytes and 0 < len(resolution_raw) <= MAX_METADATA
-             and digest(resolution_raw) == installed_dependency.RESOLUTION, "APPLICATION_DECISION_PIN")
-        doc = release.resolve(admission, receipt, policy_raw, expected_policy_sha256=selection.policy_sha256,
-                              namespace=selection.namespace, decision_sha256=selection.decision_sha256,
-                              resolution_sha256=installed_dependency.RESOLUTION, manifest_raw=manifest_raw,
-                              descriptor_bytes=descriptor_bytes, producer=producer, selection_raw=selection_raw,
-                              selection_sha256=application_review.SELECTION, materials=materials,
-                              materials_sha256=application_review.MATERIALS, lock=lock, wheels=wheels, proofs=proofs,
-                              policy_pins=dict(application=selection.application_policy_sha256,
-                                               companion=selection.companion_policy_sha256))
-        decision = parse(decision_raw)
-        need(type(decision) is dict and decision.get("schema_version") == "openrgd.application-owner-decision.v0.1-candidate"
-             and decision.get("scope") == "APPLICATION_CANDIDATE_REVIEW_ONLY"
-             and decision.get("builder_policy_sha256") == doc["policy_sha256"]
-             and decision.get("materials_sha256") == doc["payload_review_sha256"]
-             and all(decision.get(k) == doc[k] for k in (
-                 "module_id", "module_version", "publisher_namespace", "manifest_sha256", "proposal_sha256",
-                 "companion_wheel_sha256", "attestation_sha256", "resolution_sha256", "lock_sha256"))
-             and all(decision.get(k) is False for k in ("publication_committed", "installable", "grants_authority")),
-             "APPLICATION_DECISION_SCOPE")
-        need(context["preview_valid"](), "APPLICATION_PUBLICATION_EXPIRED")
-        return dict(schema_version=FORMAT, module_id=doc["module_id"], module_version=doc["module_version"],
-                    publication_receipt_sha256=selection.receipt_sha256, release_policy_sha256=selection.policy_sha256,
-                    published_sha256=session.published_sha256, timestamp_sha256=session.timestamp_sha256,
-                    binding_sha256=admission["provenance_review_sha256"], authority_context_sha256=admission["authority_context_sha256"],
-                    owner_decision_sha256=selection.decision_sha256, resolution_sha256=doc["resolution_sha256"],
-                    lock_sha256=doc["lock_sha256"], companion_wheel_sha256=doc["companion_wheel_sha256"],
-                    core_inventory_sha256=doc["core_inventory_sha256"], artifact_sha256=doc["artifact_sha256"],
-                    paired_review_sha256=doc["paired_review_sha256"], both_signatures_verified=True,
-                    selectable_as_published=True, publication_scope=doc["scope"], dependency_publishers_verified=False,
-                    operational_approval=False, installation_eligibility="HOLD", build_receipt_issued=False,
-                    runtime_evaluated=False, installable=False, grants_authority=False)
+        return _inspect_current(context, selection=selection, policy_raw=policy_raw, manifest_raw=manifest_raw,
+                                descriptor_bytes=descriptor_bytes, decision_raw=decision_raw,
+                                resolution_raw=resolution_raw, selection_raw=selection_raw, materials=materials,
+                                producer=producer, lock=lock, wheels=wheels, proofs=proofs)
+
+
+def _inspect_current(context, *, selection, policy_raw, manifest_raw, descriptor_bytes, decision_raw,
+                     resolution_raw, selection_raw, materials, producer, lock, wheels, proofs):
+    """Reuse an open, authenticated session without reopening the prefix or releasing its lock."""
+    need(type(selection) is Selection, "APPLICATION_SELECTION_REQUIRED")
+    session = context["preview_session"]
+    need(isinstance(session, PublishedSession), "APPLICATION_PUBLISHED_SESSION_REQUIRED")
+    admission, receipt = session.select_published(selection.module_id, selection.module_version)
+    need(digest(encode(receipt)) == selection.receipt_sha256, "APPLICATION_RECEIPT_PIN")
+    need(type(decision_raw) is bytes and 0 < len(decision_raw) <= MAX_METADATA
+         and digest(decision_raw) == selection.decision_sha256 == admission["inspection_sha256"]
+         and type(resolution_raw) is bytes and 0 < len(resolution_raw) <= MAX_METADATA
+         and digest(resolution_raw) == installed_dependency.RESOLUTION, "APPLICATION_DECISION_PIN")
+    doc = release.resolve(admission, receipt, policy_raw, expected_policy_sha256=selection.policy_sha256,
+                          namespace=selection.namespace, decision_sha256=selection.decision_sha256,
+                          resolution_sha256=installed_dependency.RESOLUTION, manifest_raw=manifest_raw,
+                          descriptor_bytes=descriptor_bytes, producer=producer, selection_raw=selection_raw,
+                          selection_sha256=application_review.SELECTION, materials=materials,
+                          materials_sha256=application_review.MATERIALS, lock=lock, wheels=wheels, proofs=proofs,
+                          policy_pins=dict(application=selection.application_policy_sha256,
+                                           companion=selection.companion_policy_sha256))
+    decision = parse(decision_raw)
+    need(type(decision) is dict and decision.get("schema_version") == "openrgd.application-owner-decision.v0.1-candidate"
+         and decision.get("scope") == "APPLICATION_CANDIDATE_REVIEW_ONLY"
+         and decision.get("builder_policy_sha256") == doc["policy_sha256"]
+         and decision.get("materials_sha256") == doc["payload_review_sha256"]
+         and all(decision.get(k) == doc[k] for k in (
+             "module_id", "module_version", "publisher_namespace", "manifest_sha256", "proposal_sha256",
+             "companion_wheel_sha256", "attestation_sha256", "resolution_sha256", "lock_sha256"))
+         and all(decision.get(k) is False for k in ("publication_committed", "installable", "grants_authority")),
+         "APPLICATION_DECISION_SCOPE")
+    need(context["preview_valid"](), "APPLICATION_PUBLICATION_EXPIRED")
+    return dict(schema_version=FORMAT, module_id=doc["module_id"], module_version=doc["module_version"],
+                publication_receipt_sha256=selection.receipt_sha256, release_policy_sha256=selection.policy_sha256,
+                published_sha256=session.published_sha256, timestamp_sha256=session.timestamp_sha256,
+                binding_sha256=admission["provenance_review_sha256"], authority_context_sha256=admission["authority_context_sha256"],
+                owner_decision_sha256=selection.decision_sha256, resolution_sha256=doc["resolution_sha256"],
+                lock_sha256=doc["lock_sha256"], companion_wheel_sha256=doc["companion_wheel_sha256"],
+                core_inventory_sha256=doc["core_inventory_sha256"], artifact_sha256=doc["artifact_sha256"],
+                paired_review_sha256=doc["paired_review_sha256"], both_signatures_verified=True,
+                selectable_as_published=True, publication_scope=doc["scope"], dependency_publishers_verified=False,
+                operational_approval=False, installation_eligibility="HOLD", build_receipt_issued=False,
+                runtime_evaluated=False, installable=False, grants_authority=False)

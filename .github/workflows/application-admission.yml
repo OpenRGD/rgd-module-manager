@@ -1,7 +1,23 @@
-name: MOD-DIST-01D.4M authenticated application consumption
+name: MOD-DIST-01D.4N authenticated application acquisition
 on:
   pull_request:
-    paths: ['src/rgd_module_manager/application_publication.py', 'tests/application_publication.py', 'docs/MOD-DIST-01D.4M.md', 'src/rgd_module_manager/installed_dependency.py', 'tests/installed_dependency.py', 'docs/MOD-DIST-01D.4L.md', 'src/rgd_module_manager/application_review.py', 'tests/application_review.py', 'docs/MOD-DIST-01D.4K.md', '.github/workflows/application-admission.yml']
+    paths:
+      - src/rgd_module_manager/acquisition.py
+      - src/rgd_module_manager/cli_eligibility.py
+      - src/rgd_module_manager/_isolated_probe.py
+      - src/rgd_module_manager/application_eligibility.py
+      - tests/application_acquisition.py
+      - docs/MOD-DIST-01D.4N.md
+      - src/rgd_module_manager/application_publication.py
+      - tests/application_publication.py
+      - docs/MOD-DIST-01D.4M.md
+      - src/rgd_module_manager/installed_dependency.py
+      - tests/installed_dependency.py
+      - docs/MOD-DIST-01D.4L.md
+      - src/rgd_module_manager/application_review.py
+      - tests/application_review.py
+      - docs/MOD-DIST-01D.4K.md
+      - .github/workflows/application-admission.yml
 permissions:
   contents: read
 jobs:
@@ -52,7 +68,7 @@ jobs:
             python "$mode" tests/application_review.py
             python "$mode" tests/installed_dependency.py
           done
-      - name: Reopen the authenticated application in every state without Registry code
+      - name: Acquire the application and recheck all four states without Registry code
         env:
           PIP_NO_INDEX: '1'
           PYTHONDONTWRITEBYTECODE: '1'
@@ -62,6 +78,9 @@ jobs:
           pair="$PWD/.inputs/application-publication/contracts"
           export PYTHONPATH="$APP_PATH:$core/release-admission/v0.1.0:$pair/release-admission/v0.2.0"
           export PYTHONPATH="$PYTHONPATH:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0:$PWD/src"
+          PY310="$(python -IB -c 'from pathlib import Path; import sys; print(Path(sys.executable).resolve(strict=True))')"
+          export PY310
           for mode in -B -BO; do
             "$APP_WORK/reviewer/bin/python" "$mode" tests/application_publication.py
+            "$APP_WORK/reviewer/bin/python" "$mode" tests/application_acquisition.py
           done
