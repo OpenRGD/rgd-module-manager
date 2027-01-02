@@ -1,13 +1,13 @@
-name: MOD-DIST-01D.4L installed dependency trust
+name: MOD-DIST-01D.4M authenticated application consumption
 on:
   pull_request:
-    paths: ['src/rgd_module_manager/installed_dependency.py', 'tests/installed_dependency.py', 'docs/MOD-DIST-01D.4L.md', 'src/rgd_module_manager/application_review.py', 'tests/application_review.py', 'docs/MOD-DIST-01D.4K.md', '.github/workflows/application-admission.yml']
+    paths: ['src/rgd_module_manager/application_publication.py', 'tests/application_publication.py', 'docs/MOD-DIST-01D.4M.md', 'src/rgd_module_manager/installed_dependency.py', 'tests/installed_dependency.py', 'docs/MOD-DIST-01D.4L.md', 'src/rgd_module_manager/application_review.py', 'tests/application_review.py', 'docs/MOD-DIST-01D.4K.md', '.github/workflows/application-admission.yml']
 permissions:
   contents: read
 jobs:
   application:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -15,13 +15,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: cb673d2136cdad761ca780c87b875c531ca93aa4
+          ref: e655f78a707c26e6ef288b366f224de97cc26dbb
           path: .inputs/core4k
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: 9e0ecc711ea7f415961f4d5ea02e4fa9f363e1c1
+          ref: 8315d0f11b4cb788a873e9ad483d924f819b30ee
           path: .inputs/registry4k
           persist-credentials: false
       - uses: ./.inputs/core4k/contracts/build-provenance/v0.3.0/applications
@@ -51,4 +51,17 @@ jobs:
           for mode in -B -BO; do
             python "$mode" tests/application_review.py
             python "$mode" tests/installed_dependency.py
+          done
+      - name: Reopen the authenticated application in every state without Registry code
+        env:
+          PIP_NO_INDEX: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          core="$PWD/.inputs/core4k/contracts"
+          pair="$PWD/.inputs/application-publication/contracts"
+          export PYTHONPATH="$APP_PATH:$core/release-admission/v0.1.0:$pair/release-admission/v0.2.0"
+          export PYTHONPATH="$PYTHONPATH:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0:$PWD/src"
+          for mode in -B -BO; do
+            "$APP_WORK/reviewer/bin/python" "$mode" tests/application_publication.py
           done
