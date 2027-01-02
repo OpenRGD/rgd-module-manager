@@ -252,13 +252,13 @@ def run(life, raw):
     need(current(), "CLI_EXPIRED")
     row = dict(plan=plan, approved_at=int(last), result=None)
     with _current(life, plan["job_id"], path) as (bound, _, args, live, verify):
-        need(all(encode(plan[k]) == encode(v) for k, v in bound.items()) and current() and live(),
+        need(all(encode(plan[k]) == encode(v) for k, v in bound.items()) and live() and current(),
              "CLI_REVIEW_CHANGED")
         _append(life, "CLI_INTENT", row)
 
         def check():
             try:
-                return current() and live()
+                return current() and live() and current()
             except (OSError, ValueError):
                 return False
 

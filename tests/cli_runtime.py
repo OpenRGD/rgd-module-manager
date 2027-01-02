@@ -8,8 +8,9 @@ import shutil
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from proposal import digest, encode_proposal as encode, parse
 from rgd_module_manager import cli_execution as cli, cli_sandbox as box, installation as inst
@@ -247,6 +248,28 @@ except (OSError, MemoryError):
 return 6
 """
         self.assertEqual(self.probe(code), ("EXITED", b"contained\n"))
+
+    def test_final_policy_read_cannot_release_a_late_worker(self):
+        # Advance only the supervisor clock during the last owner check.
+        dispatched, gates, delay = [], [], [0]
+        clock = SimpleNamespace(monotonic=lambda: time.monotonic() + delay[0])
+        drain = box._drain
+
+        def observe(child, *args):
+            child.stdin = Mock(wraps=child.stdin)
+            gates.append(child.stdin)
+            return drain(child, *args)
+
+        def check():
+            if dispatched:
+                delay[0] = box.TIMEOUT + 1
+            return True
+
+        with patch.object(box, "time", clock), patch.object(box, "_drain", observe):
+            result = self.probe("return 0", check=check, dispatch=lambda: dispatched.append(True))
+        self.assertEqual(dispatched, [True])
+        self.assertEqual(result, ("TIMEOUT", None))
+        gates[0].write.assert_not_called()
 
     def test_bounded_streams_exit_and_termination(self):
         for code, expected in (("print('x' * 32768)", "OUTPUT_LIMIT"),

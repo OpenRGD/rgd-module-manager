@@ -95,11 +95,13 @@ def _drain(child, deadline, check, dispatch):
         for fd in (child.stdout, child.stderr):
             selector.register(fd, selectors.EVENT_READ)
         while selector.get_map() or child.poll() is None:
-            left = deadline - time.monotonic()
-            if left <= 0:
+            if time.monotonic() >= deadline:
                 return "TIMEOUT", None
             if not check():
                 return "REVOKED", None
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return "TIMEOUT", None
             for key, _ in selector.select(min(0.05, left)):
                 block = os.read(key.fd, 4096)
                 if not block:
@@ -114,9 +116,14 @@ def _drain(child, deadline, check, dispatch):
                     if not READY.startswith(output):
                         return "BOOT_FAILED", None
                     if output == READY:
+                        if time.monotonic() >= deadline:
+                            return "TIMEOUT", None
                         dispatch()
-                        if time.monotonic() >= deadline or not check():
+                        # Journal sync and the last policy read can consume the budget.
+                        if not check():
                             return "DISPATCH_DENIED", None
+                        if time.monotonic() >= deadline:
+                            return "TIMEOUT", None
                         require(child.stdin.write(b"1") == 1, "CLI_GATE")
                         child.stdin.close()
                         ready = True
