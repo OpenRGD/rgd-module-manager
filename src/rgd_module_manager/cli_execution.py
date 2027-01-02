@@ -1,0 +1,292 @@
+"""Lifecycle's local status-only operation for a D.4G installation.
+
+One exact execution requires its own policy and a fresh terminal decision.
+The existing lifecycle stream records intent, possible dispatch and outcome.
+"""
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import time
+from uuid import uuid4
+
+from proposal import digest, encode_proposal as encode, parse
+
+from . import cli_sandbox as sandbox, installation as inst, wheel_review
+from .jobs import need, valid_id
+from .lifecycle import ACTIVE, LIMIT
+from .operations import TTL
+
+POLICY = "openrgd.local-cli-execution-policy.v0.1-candidate"
+PLAN = "openrgd.local-cli-execution-plan.v0.1-candidate"
+RESULT = "openrgd.local-cli-execution-result.v0.1-candidate"
+EFFECTS = dict(activation="HOLD", auto_start=False, auto_retry=False,
+               actuation_enabled=False, grants_authority=False)
+FIELDS = ("schema_version", "operator_uid", "job_id", "prefix_sha256", "receipt_sha256",
+          "expected_stdout_sha256", "argv", "not_before", "expires_at", "revoked", "grants_authority")
+FAILURES = {"BOOT_FAILED", "DISPATCH_DENIED", "STDERR", "EXIT_ERROR", "TIMEOUT", "OUTPUT_LIMIT",
+            "OUTPUT_REJECTED", "REVOKED", "CONTAINMENT_ERROR", "INTEGRITY_ERROR"}
+
+
+def _policy(raw, jid, receipt_sha, prefix_sha):
+    p = inst.shape(raw, FIELDS, POLICY)
+    need(p["job_id"] == jid and p["argv"] == ["status"] and p["receipt_sha256"] == receipt_sha
+         and p["prefix_sha256"] == prefix_sha and inst.sha_ok(p["expected_stdout_sha256"])
+         and type(p["operator_uid"]) is int and p["operator_uid"] > 0
+         and type(p["not_before"]) is type(p["expires_at"]) is int
+         and 0 < p["not_before"] < p["expires_at"] <= 9999999999 and p["revoked"] is False,
+         "CLI_EXECUTION_DENIED")
+    return p
+
+
+def _bound(job, state):
+    need(state["state"] == "SUCCEEDED", "CLI_INSTALLATION_REQUIRED")
+    install = parse(job["plan_raw"])
+    need(install["schema_version"] == inst.WHEEL_PLAN and install["mode"] == inst.WHEEL_MODE,
+         "CLI_WHEEL_REQUIRED")
+    entry = install["entry_point"]
+    need(entry["group"] == "console_scripts" and entry["execution"] == {
+        "execution_form": "interpreted_module", "activation_mode": "on_demand"}
+        and re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+:main", entry["target"], re.ASCII),
+        "CLI_ENTRY_POINT")
+    return dict(job_id=job["job_id"], installation_plan_sha256=job["plan_sha256"],
+                receipt_sha256=digest(state["receipt_raw"]),
+                **{k: install[k] for k in ("module_id", "module_version", "prefix_sha256", "host_id",
+                    "publication_receipt_sha256", "artifact_sha256", "admission_sha256", "inventory_sha256",
+                    "entry_point", "extension_sha256", "target", "interpreter_sha256", "lock_sha256")})
+
+
+def _outcome(code, output=None):
+    return dict(outcome=code, stdout_sha256=None if output is None else digest(output),
+                stdout_bytes=0 if output is None else len(output))
+
+
+def audit_event(event, jobs, states, runs, seen):
+    """Validate the append-only chain even when the policy and catalog are gone."""
+    rid, kind = event["run_id"], event["kind"]
+    valid_id(rid)
+    row = parse(event["policy_raw"])
+    key = ("cli", rid)
+    previous = runs.get(key)
+    need(encode(row) == event["policy_raw"] and set(row) == {"plan", "approved_at", "result"},
+         "CLI_HISTORY")
+    plan = row["plan"]
+    if kind == "CLI_INTENT":
+        need(rid not in seen and not any(e["kind"] in ACTIVE for e in runs.values())
+             and plan["run_id"] == rid and plan["schema_version"] == PLAN and row["result"] is None,
+             "CLI_INTENT_CONFLICT")
+        jid = plan["job_id"]
+        need(jid in jobs, "CLI_HISTORY")
+        bindings = dict(**_bound(jobs[jid], states[jid]), argv=["status"], **EFFECTS)
+        hashes = {"policy_sha256", "config_sha256", "expected_stdout_sha256", "published_sha256",
+                  "timestamp_sha256"}
+        fields = {"service_instance_id", "operator_uid", "sandbox", "issued_at", "expires_at",
+                  "schema_version", "run_id"}
+        valid_id(plan["service_instance_id"])
+        need(set(plan) == set(bindings) | hashes | fields
+             and all(encode(plan[k]) == encode(v) for k, v in bindings.items())
+             and type(plan["operator_uid"]) is int and plan["operator_uid"] > 0
+             and type(row["approved_at"]) is type(plan["issued_at"]) is type(plan["expires_at"]) is int
+             and 0 < plan["issued_at"] <= row["approved_at"] < plan["expires_at"] <= plan["issued_at"] + TTL
+             and all(inst.sha_ok(plan[k]) for k in hashes)
+             and sandbox.valid_profile(plan["sandbox"]), "CLI_HISTORY")
+        seen.add(rid)
+    else:
+        need(previous is not None and previous["kind"] in ("CLI_INTENT", "CLI_DISPATCH"), "CLI_TRANSITION")
+        prior = parse(previous["policy_raw"])
+        need(encode(dict(row, result=None)) == encode(prior), "CLI_HISTORY")
+        dispatched = previous["kind"] == "CLI_DISPATCH"
+        if kind == "CLI_DISPATCH":
+            need(not dispatched and row["result"] is None, "CLI_TRANSITION")
+        else:
+            need(kind == "CLI_TERMINAL", "CLI_TRANSITION")
+            result = row["result"]
+            code = result["outcome"]
+            if code == "SUCCEEDED":
+                need(dispatched and set(result) == {"outcome", "stdout_sha256", "stdout_bytes"}
+                     and result["stdout_sha256"] == plan["expected_stdout_sha256"]
+                     and type(result["stdout_bytes"]) is int and 0 < result["stdout_bytes"] <= sandbox.OUTPUT,
+                     "CLI_OUTCOME")
+            else:
+                interrupted = "OUTCOME_UNKNOWN" if dispatched else "NOT_DISPATCHED"
+                need((code in FAILURES or code == interrupted) and encode(result) == encode(_outcome(code)),
+                     "CLI_OUTCOME")
+    runs[key] = event
+
+
+def _event(life, db, rid):
+    valid_id(rid)
+    _, runs, seq = life._audit(db)
+    need(("cli", rid) in runs, "CLI_RUN_NOT_FOUND")
+    return runs[("cli", rid)], seq
+
+
+def status(life, rid):
+    with life.journal._db() as db:
+        event, _ = _event(life, db, rid)
+        row = parse(event["policy_raw"])
+        plan = row["plan"]
+        return dict(schema_version=RESULT, job_id=plan["job_id"], run_id=rid,
+                    plan_sha256=digest(encode(plan)), receipt_sha256=plan["receipt_sha256"],
+                    approved_at=row["approved_at"], phase=event["kind"], result=row["result"],
+                    event_sequence=event["seq"], argv=["status"], **EFFECTS)
+
+
+def reconcile(life, rid):
+    """Acquire the original coordinator lock. Refuse recovery while its holder survives."""
+    life._owner()
+    with life.journal._coordinator(), life.journal._db(True) as db:
+        event, seq = _event(life, db, rid)
+        if event["kind"] in ACTIVE:
+            code = "OUTCOME_UNKNOWN" if event["kind"] == "CLI_DISPATCH" else "NOT_DISPATCHED"
+            row = dict(parse(event["policy_raw"]), result=_outcome(code))
+            life._append(db, seq, "CLI_TERMINAL", encode(row), rid)
+    return status(life, rid)
+
+
+def _integrity(engine, job, state, source):
+    install = parse(job["plan_raw"])
+    receipt = engine.wheel_receipt(job["plan_raw"])
+    need(encode(receipt) == state["receipt_raw"]
+         and digest(os.fsencode(source.interpreter)) == install["interpreter_path_sha256"]
+         and os.confstr("CS_GNU_LIBC_VERSION") == install["observed_libc"], "CLI_INTEGRITY")
+
+
+@contextmanager
+def _current(life, jid, policy_path):
+    """Keep the original authenticated catalog pair and writer locks until exit."""
+    from . import acquisition, catalog, catalog_store
+    source = life.engine._wheel_source
+    need(source is not None, "CLI_SOURCE_REQUIRED")
+    root = catalog_store.private(life.engine.root)
+    with life.journal._coordinator() as lease, catalog.provision(root, source.config) as context, \
+            inst.writer_lock(root):
+        with life.journal._db() as db:
+            journal = life.journal._audit(db)
+            jobs, states, _ = journal
+            _, runs, seq = life._audit(db, journal=journal)
+            need(seq + 3 <= LIMIT and not any(e["kind"] in ACTIVE for e in runs.values()), "CLI_BUSY_OR_LIMIT")
+            need(jid in jobs and all(e["state"] not in ("QUEUED", "RUNNING", "RECOVERY_REQUIRED")
+                                     for e in states.values()), "CLI_JOB_CONFLICT")
+            job, state = jobs[jid], states[jid]
+            bound = _bound(job, state)
+        install = parse(job["plan_raw"])
+        raw = acquisition._input(policy_path)
+        grant = _policy(raw, jid, bound["receipt_sha256"], bound["prefix_sha256"])
+        wheel_review.active(grant)
+        config = acquisition._input(source.config)
+        lock, request = acquisition._input(source.lock), acquisition._input(source.request)
+        need(digest(lock) == install["lock_sha256"] and request == job["request_raw"], "CLI_INPUT_CHANGED")
+        _, selected, receipts = acquisition._selection(context, lock, request)
+        key = install["module_id"], install["module_version"]
+        need(set(receipts) == {key} and digest(encode(receipts[key])) == install["publication_receipt_sha256"]
+             and len(selected) == 1 and digest(encode(next(iter(selected.values())))) == install["admission_sha256"],
+             "CLI_PUBLICATION_REQUIRED")
+        catalog_data = parse(config)
+        session = context["preview_session"]
+        need(isinstance(session, catalog.PublishedSession)
+             and session.published_sha256 == catalog_data["published_sha256"]
+             and session.timestamp_sha256 == catalog_data["timestamp_sha256"]
+             and parse(context["host_raw"])["host_id"] == install["host_id"], "CLI_CATALOG_CHANGED")
+        bound.update(policy_sha256=digest(raw), operator_uid=grant["operator_uid"],
+                     expected_stdout_sha256=grant["expected_stdout_sha256"], sandbox=sandbox.profile(),
+                     config_sha256=digest(config), published_sha256=catalog_data["published_sha256"],
+                     timestamp_sha256=catalog_data["timestamp_sha256"])
+        _integrity(life.engine, job, state, source)
+        acquisition._fresh(context)
+
+        def live():
+            return (context["preview_valid"]() and acquisition._input(policy_path) == raw
+                    and acquisition._input(source.config) == config
+                    and acquisition._input(source.lock) == lock and acquisition._input(source.request) == request)
+
+        def verify():
+            _integrity(life.engine, job, state, source)
+            need(sandbox.profile() == bound["sandbox"], "CLI_HOST_CHANGED")
+
+        site = root / "modules" / key[0] / key[1] / install["site"]
+        yield bound, grant, (source.interpreter, site, install["entry_point"], install["target"]["python"],
+                             lease), live, verify
+
+
+def prepare(life, jid, path):
+    life._owner()
+    valid_id(jid)
+    life._cli_review = None
+    with _current(life, jid, Path(path)) as (bound, grant, _, live, _):
+        need(live(), "CLI_SCOPE_CHANGED")
+        now, tick = wheel_review.active(grant), time.monotonic()
+        plan = dict(schema_version=PLAN, **bound, argv=["status"], **EFFECTS, service_instance_id=life.engine._instance,
+                    run_id=uuid4().hex, issued_at=int(now), expires_at=min(grant["expires_at"], int(now) + TTL))
+        raw = encode(plan)
+        life._cli_review = (raw, Path(path), now, tick)
+        return raw
+
+
+def _append(life, kind, row):
+    with life.journal._db(True) as db:
+        _, _, seq = life._audit(db)
+        life._append(db, seq, kind, encode(row), row["plan"]["run_id"])
+
+
+def run(life, raw):
+    life._owner()
+    review, life._cli_review = life._cli_review, None
+    need(review is not None and type(raw) is bytes and raw == review[0], "CLI_REVIEW_REQUIRED")
+    _, path, start, tick = review
+    plan = parse(raw)
+    rid = plan["run_id"]
+    last, previous = start, tick
+
+    def current():
+        nonlocal last, previous
+        now, elapsed = time.time(), time.monotonic()
+        ok = (last <= now < plan["expires_at"] and previous <= elapsed
+              and start + (elapsed - tick) < plan["expires_at"])
+        last, previous = now, elapsed
+        return ok
+
+    need(current(), "CLI_EXPIRED")
+    wheel_review.terminal_consent(plan, "Run this installed CLI once. No enable, service or automatic retry.",
+                                  "RUN " + rid + " " + digest(raw), "CLI_APPROVAL_REQUIRED")
+    need(current(), "CLI_EXPIRED")
+    row = dict(plan=plan, approved_at=int(last), result=None)
+    with _current(life, plan["job_id"], path) as (bound, _, args, live, verify):
+        need(all(encode(plan[k]) == encode(v) for k, v in bound.items()) and current() and live(),
+             "CLI_REVIEW_CHANGED")
+        _append(life, "CLI_INTENT", row)
+
+        def check():
+            try:
+                return current() and live()
+            except (OSError, ValueError):
+                return False
+
+        def dispatch():
+            verify()
+            need(check(), "CLI_REVOKED")
+            _append(life, "CLI_DISPATCH", row)
+
+        payload = None
+        try:
+            code, output = sandbox.supervise(*args, check, dispatch)
+        except (OSError, ValueError, TimeoutError):
+            code = "CONTAINMENT_ERROR"
+        if code == "EXITED":
+            try:
+                verify()
+                need(check(), "CLI_REVOKED")
+            except (OSError, ValueError):
+                code = "INTEGRITY_ERROR"
+            else:
+                code = "OUTPUT_REJECTED"
+                if digest(output) == plan["expected_stdout_sha256"]:
+                    try:
+                        decoded = parse(output)
+                        if type(decoded) is dict:
+                            payload, code = decoded, "SUCCEEDED"
+                    except ValueError:
+                        pass
+        result = _outcome(code, output if payload is not None else None)
+        _append(life, "CLI_TERMINAL", dict(row, result=result))
+    return status(life, rid), payload

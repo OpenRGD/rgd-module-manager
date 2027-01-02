@@ -23,7 +23,7 @@ from rgd_module_manager.jobs import JobError, JobJournal
 KEY = fixture.KEY
 
 
-class WheelInstall(fixture.CliCase):
+class WheelCase(fixture.CliCase):
     def setUp(self):
         super().setUp()
         self.refresh(1)
@@ -63,6 +63,39 @@ class WheelInstall(fixture.CliCase):
     def reopen(self):
         return JobJournal(inst.InstallationEngine.for_wheels(self.prefix))
 
+    def run_owner(self, boundary, expected_code):
+        args = [sys.executable, "-BO" if sys.flags.optimize else "-B", Path(__file__).with_name("wheel_owner.py"),
+                self.root, fixture.PYTHON, self.jid, digest(self.raw), boundary]
+        phrase = (inst.approval_phrase(self.raw) + " JOB " + self.jid).encode()
+        response = phrase if boundary != "deny" else phrase.replace(digest(self.raw).encode(), digest(b"wrong").encode())
+        self.terminal(args, expected_code, lambda data: response if phrase in data else None)
+
+    def terminal(self, args, expected_code, reply):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, master)
+        self.addCleanup(os.close, slave)
+        env = dict(os.environ, PYTHONPATH=os.environ["PAIRED_CONSUMER"], PIP_NO_INDEX="1")
+        with subprocess.Popen(args, env=env, cwd=self.root, stdin=slave, stdout=slave, stderr=slave,
+                              start_new_session=True) as proc:
+            deadline = time.monotonic() + 90
+            output = b""
+            answered = False
+            try:
+                while proc.poll() is None:
+                    self.assertLess(time.monotonic(), deadline, output[-1000:])
+                    if select.select([master], [], [], 0.1)[0]:
+                        output += os.read(master, 8192)
+                        if not answered and (response := reply(output)) is not None:
+                            os.write(master, response + b"\n")
+                            answered = True
+                self.assertEqual(proc.returncode, expected_code, output[-1800:])
+                self.assertTrue(answered)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+
+
+class WheelInstall(WheelCase):
     def test_isolated_offline_install_and_history(self):
         self.assertEqual(self.journal.list(), [])
         p = self.plan_data
@@ -112,34 +145,6 @@ class WheelInstall(fixture.CliCase):
         self.assertNotIn(str(self.prefix), (self.final / stage.CONFIG).read_text())
         print("FOUNDATION_INSTALLED", self.sha, "WHEELS", len(p["wheels"]), "FILES", p["file_count"],
               "INVENTORY", p["inventory_sha256"], "ACTIVATION", receipt["activation"], flush=True)
-
-    def run_owner(self, boundary, expected_code):
-        master, slave = os.openpty()
-        self.addCleanup(os.close, master)
-        self.addCleanup(os.close, slave)
-        args = [sys.executable, "-BO" if sys.flags.optimize else "-B", Path(__file__).with_name("wheel_owner.py"),
-                self.root, fixture.PYTHON, self.jid, digest(self.raw), boundary]
-        env = dict(os.environ, PYTHONPATH=os.environ["PAIRED_CONSUMER"], PIP_NO_INDEX="1")
-        phrase = (inst.approval_phrase(self.raw) + " JOB " + self.jid).encode()
-        response = phrase if boundary != "deny" else phrase.replace(digest(self.raw).encode(), digest(b"wrong").encode())
-        with subprocess.Popen(args, env=env, cwd=self.root, stdin=slave, stdout=slave, stderr=slave,
-                              start_new_session=True) as proc:
-            deadline = time.monotonic() + 90
-            output = b""
-            answered = False
-            try:
-                while proc.poll() is None:
-                    self.assertLess(time.monotonic(), deadline, output[-1000:])
-                    if select.select([master], [], [], 0.1)[0]:
-                        output += os.read(master, 8192)
-                        if not answered and phrase in output:
-                            os.write(master, response + b"\n")
-                            answered = True
-                self.assertEqual(proc.returncode, expected_code, output[-1800:])
-                self.assertTrue(answered)
-            finally:
-                if proc.poll() is None:
-                    proc.kill()
 
     def test_operator_terminal_and_interrupted_before_staging(self):
         self.run_owner("deny", 70)

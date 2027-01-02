@@ -1,9 +1,9 @@
 """Explicit local activation configuration and passive child supervision.
 
-No provider entry-point loading, declarative commands, generic execution API,
+No generic execution API, provider services, arbitrary commands,
 auto-start, auto-restart, PID adoption or physical permission. The trusted
 operator registers a reviewed adapter in-process; CI uses only a synthetic
-passive child. No production module launch adapter is provided here.
+passive child. A separate local one-shot profile gates installed CLI status.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -21,7 +21,7 @@ from .jobs import JobError,need,valid_id
 POLICY="openrgd.passive-lifecycle-policy.v0.1-candidate"
 ADAPTER_ID=re.compile(r"[a-z][a-z0-9]*(?:\.[a-z][a-z0-9-]*){2,}")
 LIMIT=1024
-ACTIVE={"INTENT","STARTED","STOP_REQUESTED"}
+ACTIVE={"INTENT","STARTED","STOP_REQUESTED","CLI_INTENT","CLI_DISPATCH"}
 HEALTH={"healthy","degraded","unhealthy","unknown"}
 
 def policy(raw):
@@ -57,6 +57,7 @@ class Lifecycle:
         self.journal=journal
         self.engine=journal.engine
         self._owner_pid=os.getpid()
+        self._cli_review=None
         self._child=None
         self._pidfd=None
         self._run=None
@@ -66,13 +67,18 @@ class Lifecycle:
     def _owner(self):
         need(os.getpid()==self._owner_pid,"LIFECYCLE_SUPERVISOR_OWNER_REQUIRED")
 
-    def _audit(self,db):
-        self.journal._audit(db)
+    def _audit(self,db,*,journal=None):
+        jobs,states,_=self.journal._audit(db) if journal is None else journal
         enabled={};runs={};seen=set();seq=0
         for e in db.execute("SELECT * FROM lifecycle_events ORDER BY seq LIMIT ?",(LIMIT+1,)):
-            seq+=1;p=policy(e["policy_raw"]);k=key(p);kind=e["kind"];rid=e["run_id"]
-            need(seq<=LIMIT and e["seq"]==seq and p["prefix_sha256"]==inst.prefix_digest(self.engine.root),
-                 "LIFECYCLE_HISTORY_INVALID")
+            seq+=1;kind=e["kind"];rid=e["run_id"]
+            need(seq<=LIMIT and e["seq"]==seq,"LIFECYCLE_HISTORY_INVALID")
+            if kind.startswith("CLI_"):
+                from .cli_execution import audit_event
+                audit_event(e,jobs,states,runs,seen)
+                continue
+            p=policy(e["policy_raw"]);k=key(p)
+            need(p["prefix_sha256"]==inst.prefix_digest(self.engine.root),"LIFECYCLE_HISTORY_INVALID")
             prev=runs.get(k);active=prev is not None and prev["kind"] in ACTIVE
             if kind=="ENABLE":
                 need(rid is None and k not in enabled and not active and p["allow_enable"],"LIFECYCLE_TRANSITION_INVALID")
@@ -100,6 +106,26 @@ class Lifecycle:
         need(seq<LIMIT,"LIFECYCLE_LIMIT")
         db.execute("INSERT INTO lifecycle_events VALUES (?,?,?,?)",(seq+1,kind,raw,rid))
         self._audit(db)
+
+    def prepare_cli(self,job_id,*,policy):
+        """Review one installed, current, on-demand status operation. No launch."""
+        from .cli_execution import prepare
+        return prepare(self,job_id,policy)
+
+    def run_cli(self,plan_raw):
+        """Explicit execution only. Requires fresh local terminal consent."""
+        from .cli_execution import run
+        return run(self,plan_raw)
+
+    def cli_status(self,run_id):
+        """Historical metadata only. Never return unverified module output."""
+        from .cli_execution import status
+        return status(self,run_id)
+
+    def reconcile_cli(self,run_id):
+        """Resolve an interrupted invocation without PID adoption or replay."""
+        from .cli_execution import reconcile
+        return reconcile(self,run_id)
 
     def _bound(self,raw):
         p=policy(raw)

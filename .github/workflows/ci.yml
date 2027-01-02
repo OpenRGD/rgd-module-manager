@@ -165,7 +165,16 @@ jobs:
         with:
           python-version: '3.10.22'
           update-environment: false
-      - name: Acquire the signed CLI set and probe isolated planning eligibility
+      - name: Check the Linux containment tools on the disposable runner
+        if: matrix.python == '3.12'
+        run: |
+          if [ ! -x /usr/bin/bwrap ]; then
+            sudo apt-get -q update
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          /usr/bin/bwrap --version
+          test -r /lib/x86_64-linux-gnu/libseccomp.so.2
+      - name: Verify published CLI acquisition, isolated installation and contained status
         if: matrix.python == '3.12'
         run: bash scripts/check_cli_distribution.sh .upstream "$RUNNER_TEMP" "${{ steps.cli-target.outputs.python-path }}"
       - name: Pinned legacy source and Cargo build smoke
