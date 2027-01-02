@@ -153,7 +153,7 @@ jobs:
         if: matrix.python == '3.12'
         with:
           repository: OpenRGD/openrgd
-          ref: a1066436aec8e2efc3dc328261d2fb3052c77329
+          ref: d30a2ad489ca8bdc2cb8ac45d3e0251a2988a9ad
           path: .upstream/core_cli
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -167,7 +167,7 @@ jobs:
         if: matrix.python == '3.12'
         with:
           repository: OpenRGD/rgd-modules
-          ref: a8cca7b85eed8acd8d6aae03ed905036b11e0439
+          ref: 39d751a7a3b0f268807ccf29db184690a213f61e
           path: .upstream/registry_cli
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -177,7 +177,7 @@ jobs:
           ref: c0a1f4aea9db3a890079e2c3b3014c50870d33ad
           path: .upstream/cognition_cli
           persist-credentials: false
-      - name: Verify published CLI acquisition, isolated installation and contained status
+      - name: Verify published CLI profiles, isolated installation and contained commands
         if: matrix.python == '3.12'
         run: |
           source .github/cli-test-host.sh

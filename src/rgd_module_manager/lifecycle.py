@@ -107,8 +107,13 @@ class Lifecycle:
         db.execute("INSERT INTO lifecycle_events VALUES (?,?,?,?)",(seq+1,kind,raw,rid))
         self._audit(db)
 
+    def cli_commands(self,job_id):
+        """Read the current authenticated D.4J command offer. No grant."""
+        from .cli_execution import commands
+        return commands(self,job_id)
+
     def prepare_cli(self,job_id,*,policy,profile=None,command_id=None):
-        """Review D.4H status or one exact D.4I command. No launch."""
+        """Review D.4H status or one exact local or published command. No launch."""
         from .cli_execution import prepare
         return prepare(self,job_id,policy,profile,command_id)
 

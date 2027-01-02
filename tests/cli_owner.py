@@ -20,7 +20,16 @@ def main():
                          folder / "owner.json", exe)
     engine = inst.InstallationEngine.for_wheels(folder / "prefix", source)
     life = Lifecycle(JobJournal(engine))
-    scope = dict(profile=folder / "commands.json", command_id=commands[0]) if commands else {}
+    scope = {}
+    if commands:
+        if commands[1:] == ["--published"]:
+            commands.pop()
+            offer = life.cli_commands(jid)
+            if commands[0] not in offer["profile"]["commands"] or offer["grants_authority"]:
+                raise ValueError("CLI_OWNER_OFFER")
+        else:
+            scope["profile"] = folder / "commands.json"
+        scope["command_id"] = commands[0]
     raw = life.prepare_cli(jid, policy=folder / "execution.json", **scope)
     append = cli._append
 

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from proposal import digest, encode_proposal as encode, parse
 
-from . import cli_profile, cli_sandbox as sandbox, installation as inst, wheel_review
+from . import cli_sandbox as sandbox, installation as inst, wheel_review
 from .jobs import need, valid_id
 from .lifecycle import ACTIVE, LIMIT
 from .operations import TTL
@@ -23,6 +23,9 @@ RESULT = "openrgd.local-cli-execution-result.v0.1-candidate"
 COMMAND_POLICY = "openrgd.local-cli-execution-policy.v0.2-candidate"
 COMMAND_PLAN = "openrgd.local-cli-execution-plan.v0.2-candidate"
 COMMAND_RESULT = "openrgd.local-cli-execution-result.v0.2-candidate"
+PUBLISHED_PLAN = "openrgd.local-cli-execution-plan.v0.3-candidate"
+PUBLISHED_RESULT = "openrgd.local-cli-execution-result.v0.3-candidate"
+COMMANDS = "openrgd.published-cli-commands.v0.1-candidate"
 EFFECTS = dict(activation="HOLD", auto_start=False, auto_retry=False,
                actuation_enabled=False, grants_authority=False)
 FIELDS = ("schema_version", "operator_uid", "job_id", "prefix_sha256", "receipt_sha256",
@@ -33,15 +36,21 @@ FAILURES = {"BOOT_FAILED", "DISPATCH_DENIED", "STDERR", "EXIT_ERROR", "TIMEOUT",
 
 def _admit(bound, raw, declaration, command_id):
     """Same binding for live admission and historical replay. Time and UID are checked live separately."""
+    published = "release_policy_sha256" in bound
+    if published:
+        need(type(declaration) is bytes and digest(declaration) == bound["profile_sha256"],
+             "CLI_PUBLISHED_PROFILE_REQUIRED")
     if declaration is None:
         p = inst.shape(raw, FIELDS, POLICY)
         need(command_id is None and p["argv"] == ["status"], "CLI_EXECUTION_DENIED")
         selection, limits = dict(schema_version=PLAN, argv=["status"]), {}
     else:
+        from . import cli_profile
+
         need(len(raw) <= 4096, "CLI_POLICY_SIZE")
         p = inst.shape(raw, (*FIELDS, "command_id", "profile_sha256"), COMMAND_POLICY)
         selection, limits = cli_profile.select(declaration, bound, command_id, p)
-        selection["schema_version"] = COMMAND_PLAN
+        selection["schema_version"] = PUBLISHED_PLAN if published else COMMAND_PLAN
     need(p["job_id"] == bound["job_id"] and p["receipt_sha256"] == bound["receipt_sha256"]
          and p["prefix_sha256"] == bound["prefix_sha256"] and inst.sha_ok(p["expected_stdout_sha256"])
          and type(p["operator_uid"]) is int and p["operator_uid"] > 0
@@ -56,14 +65,17 @@ def _admit(bound, raw, declaration, command_id):
 def _bound(job, state):
     need(state["state"] == "SUCCEEDED", "CLI_INSTALLATION_REQUIRED")
     install = parse(job["plan_raw"])
-    need(install["schema_version"] == inst.WHEEL_PLAN and install["mode"] == inst.WHEEL_MODE,
+    need(install["schema_version"] in inst.WHEEL_PLANS and install["mode"] == inst.WHEEL_MODE,
          "CLI_WHEEL_REQUIRED")
     entry = install["entry_point"]
     need(entry["group"] == "console_scripts" and entry["execution"] == {
         "execution_form": "interpreted_module", "activation_mode": "on_demand"}
         and re.fullmatch(r"[a-zA-Z_]\w*(?:\.[a-zA-Z_]\w*)+:main", entry["target"], re.ASCII),
         "CLI_ENTRY_POINT")
-    return dict(job_id=job["job_id"], installation_plan_sha256=job["plan_sha256"],
+    pins = {}
+    if install["schema_version"] == inst.PROFILED_WHEEL_PLAN:
+        pins = {k: install[k] for k in wheel_review.PROFILE_PINS}
+    return dict(**pins, job_id=job["job_id"], installation_plan_sha256=job["plan_sha256"],
                 receipt_sha256=digest(state["receipt_raw"]),
                 **{k: install[k] for k in ("module_id", "module_version", "prefix_sha256", "host_id",
                     "publication_receipt_sha256", "artifact_sha256", "admission_sha256", "inventory_sha256",
@@ -85,18 +97,21 @@ def audit_event(event, jobs, states, runs, seen):
     need(type(row) is dict and encode(row) == event["policy_raw"] and type(row.get("plan")) is dict,
          "CLI_HISTORY")
     plan = row["plan"]
-    declared = plan.get("schema_version") == COMMAND_PLAN
+    declared = plan.get("schema_version") in (COMMAND_PLAN, PUBLISHED_PLAN)
     fields = {"plan", "approved_at", "result"}
     if declared and kind == "CLI_INTENT":
         fields.update(("profile_json", "policy_json"))
     need(set(row) == fields, "CLI_HISTORY")
     if kind == "CLI_INTENT":
         need(rid not in seen and not any(e["kind"] in ACTIVE for e in runs.values())
-             and plan["run_id"] == rid and plan["schema_version"] in (PLAN, COMMAND_PLAN) and row["result"] is None,
+             and plan["run_id"] == rid and (declared or plan["schema_version"] == PLAN)
+             and row["result"] is None,
              "CLI_INTENT_CONFLICT")
         jid = plan["job_id"]
         need(jid in jobs, "CLI_HISTORY")
         bindings = dict(**_bound(jobs[jid], states[jid]), **EFFECTS)
+        need(("release_policy_sha256" in bindings) == (plan["schema_version"] == PUBLISHED_PLAN),
+             "CLI_HISTORY_PROFILE")
         limits = {}
         if declared:
             # Evidence is stored once, at intent. No live input, authority or execution during replay.
@@ -157,9 +172,14 @@ def status(life, rid):
         row = parse(event["policy_raw"])
         plan = row["plan"]
         command = {}
-        if plan["schema_version"] == COMMAND_PLAN:
+        version = RESULT
+        if plan["schema_version"] in (COMMAND_PLAN, PUBLISHED_PLAN):
             command = {k: plan[k] for k in ("command_id", "profile_sha256", "sandbox")}
-        return dict(schema_version=COMMAND_RESULT if command else RESULT, job_id=plan["job_id"], run_id=rid,
+            version = COMMAND_RESULT
+        if plan["schema_version"] == PUBLISHED_PLAN:
+            command["release_policy_sha256"] = plan["release_policy_sha256"]
+            version = PUBLISHED_RESULT
+        return dict(schema_version=version, job_id=plan["job_id"], run_id=rid,
                     plan_sha256=digest(encode(plan)), receipt_sha256=plan["receipt_sha256"],
                     approved_at=row["approved_at"], phase=event["kind"], result=row["result"],
                     event_sequence=event["seq"], argv=plan["argv"], **command, **EFFECTS)
@@ -186,7 +206,7 @@ def _integrity(engine, job, state, source):
 
 
 @contextmanager
-def _current(life, jid, policy_path, profile_path, command_id):
+def _publication(life, jid):
     """Keep the original authenticated catalog pair and writer locks until exit."""
     from . import acquisition, catalog, catalog_store
     source = life.engine._wheel_source
@@ -204,11 +224,6 @@ def _current(life, jid, policy_path, profile_path, command_id):
             job, state = jobs[jid], states[jid]
             bound = _bound(job, state)
         install = parse(job["plan_raw"])
-        raw = acquisition._input(policy_path)
-        declaration = acquisition._input(profile_path) if profile_path is not None else None
-        grant, selection, limits = _admit(bound, raw, declaration, command_id)
-        wheel_review.active(grant)
-        evidence = {} if declaration is None else dict(profile_json=declaration.decode(), policy_json=raw.decode())
         config = acquisition._input(source.config)
         lock, request = acquisition._input(source.lock), acquisition._input(source.request)
         need(digest(lock) == install["lock_sha256"] and request == job["request_raw"], "CLI_INPUT_CHANGED")
@@ -223,32 +238,97 @@ def _current(life, jid, policy_path, profile_path, command_id):
              and session.published_sha256 == catalog_data["published_sha256"]
              and session.timestamp_sha256 == catalog_data["timestamp_sha256"]
              and parse(context["host_raw"])["host_id"] == install["host_id"], "CLI_CATALOG_CHANGED")
-        bound.update(**selection, sandbox=sandbox.profile(limits),
-                     config_sha256=digest(config), published_sha256=catalog_data["published_sha256"],
+        bound.update(config_sha256=digest(config), published_sha256=catalog_data["published_sha256"],
                      timestamp_sha256=catalog_data["timestamp_sha256"])
-        _integrity(life.engine, job, state, source)
-        acquisition._fresh(context)
+        approval = receipts[key]["approval"]
+        published = "release_policy_sha256" in bound
+        declaration = policy = None
+        python = install["target"]["python"]
 
-        def live():
-            return (context["preview_valid"]() and acquisition._input(policy_path) == raw
-                    and (declaration is None or acquisition._input(profile_path) == declaration)
-                    and acquisition._input(source.config) == config
-                    and acquisition._input(source.lock) == lock and acquisition._input(source.request) == request)
+        def retained_policy():
+            # Only Manager-owned paths derived from already verified digests.
+            directory = catalog_store.private(root / acquisition.DIRECTORY)
+            for name in (install["lock_sha256"][7:], install["artifact_sha256"][7:], "runtime"):
+                directory = catalog_store.private(directory / name)
+            return catalog_store.read_file(directory / "release-policy.json")
+
+        if published:
+            from cli_runtime_profile import resolve
+
+            policy = retained_policy()
+            _, declaration = resolve(policy, approval, next(iter(selected.values())),
+                                     install["owner_policy_sha256"], python, install["evidence_sha256"])
+            need(declaration is not None and digest(declaration) == bound["profile_sha256"]
+                 and digest(policy) == bound["release_policy_sha256"], "CLI_PUBLISHED_PROFILE_REQUIRED")
+        else:
+            # Even a legacy plan must match an unprofiled publication.
+            from target_evidence import release_policy
+
+            original = release_policy(install["owner_policy_sha256"], install["admission_sha256"],
+                                      {python: install["evidence_sha256"]})
+            need(digest(original) == approval["release_policy_sha256"], "CLI_PUBLICATION_REQUIRED")
 
         def verify():
             _integrity(life.engine, job, state, source)
+
+        def live():
+            return (context["preview_valid"]() and (not published or retained_policy() == policy)
+                    and acquisition._input(source.config) == config
+                    and acquisition._input(source.lock) == lock and acquisition._input(source.request) == request)
+
+        verify()
+        acquisition._fresh(context)
+        site = root / "modules" / key[0] / key[1] / install["site"]
+        yield bound, declaration, (source.interpreter, site, install["entry_point"], python, lease), live, verify
+
+
+def commands(life, jid):
+    """Review the authenticated offer without creating an approval or execution plan."""
+    from .cli_profile import inspect
+
+    life._owner()
+    valid_id(jid)
+    with _publication(life, jid) as (bound, declaration, _, live, _):
+        need(declaration is not None, "CLI_PUBLISHED_PROFILE_REQUIRED")
+        offer = inspect(declaration)
+        need(live(), "CLI_SCOPE_CHANGED")
+        return dict(schema_version=COMMANDS, job_id=jid, receipt_sha256=bound["receipt_sha256"],
+                    publication_receipt_sha256=bound["publication_receipt_sha256"],
+                    release_policy_sha256=bound["release_policy_sha256"], profile=offer, **EFFECTS)
+
+
+@contextmanager
+def _current(life, jid, policy_path, profile_path, command_id):
+    from . import acquisition
+
+    with _publication(life, jid) as (bound, declaration, args, current, integrity):
+        if declaration is not None:
+            need(profile_path is None and command_id is not None, "CLI_PUBLISHED_PROFILE_REQUIRED")
+        else:
+            need((profile_path is None) == (command_id is None), "CLI_PROFILE_REQUIRED")
+            if profile_path is not None:
+                declaration = acquisition._input(profile_path)
+        raw = acquisition._input(policy_path)
+        grant, selection, limits = _admit(bound, raw, declaration, command_id)
+        wheel_review.active(grant)
+        evidence = {} if declaration is None else dict(profile_json=declaration.decode(), policy_json=raw.decode())
+        bound.update(**selection, sandbox=sandbox.profile(limits))
+
+        def live():
+            return (current() and acquisition._input(policy_path) == raw
+                    and (profile_path is None or acquisition._input(profile_path) == declaration))
+
+        def verify():
+            integrity()
             need(sandbox.profile(limits) == bound["sandbox"], "CLI_HOST_CHANGED")
 
-        site = root / "modules" / key[0] / key[1] / install["site"]
-        yield bound, grant, (source.interpreter, site, install["entry_point"], install["target"]["python"],
-                             lease), live, verify, evidence
+        yield bound, grant, args, live, verify, evidence
 
 
 def prepare(life, jid, path, profile, command_id):
     life._owner()
     life._cli_review = None
     valid_id(jid)
-    need((profile is None) == (command_id is None), "CLI_PROFILE_REQUIRED")
     inputs = (Path(path), None if profile is None else Path(profile), command_id)
     with _current(life, jid, *inputs) as (bound, grant, _, live, _, _):
         need(live(), "CLI_SCOPE_CHANGED")
