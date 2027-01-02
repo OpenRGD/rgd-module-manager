@@ -1,0 +1,60 @@
+name: MOD-DIST-01D.4K application observation
+on:
+  pull_request:
+    paths: ['src/rgd_module_manager/application_review.py', 'tests/application_review.py', 'docs/MOD-DIST-01D.4K.md', '.github/workflows/application-admission.yml']
+permissions:
+  contents: read
+jobs:
+  application:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: OpenRGD/openrgd
+          ref: 6dc425fe9fb4e8400aca14569265a3ad1cd039e0
+          path: .inputs/core4k
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: OpenRGD/rgd-modules
+          ref: 338c88b5181d9027e38edf2eeb13ca79f965df2c
+          path: .inputs/registry4k
+          persist-credentials: false
+      - uses: ./.inputs/core4k/contracts/build-provenance/v0.3.0/applications
+      - name: Check the real single-root candidate offline in normal and optimized Python
+        env:
+          PIP_NO_INDEX: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          export PYTHONPATH="$APP_PATH"
+          python -B "$APP_REPO/tools/editor_closure_candidate.py" "$APP_WORK"
+          PYTHONPATH="$APP_PATH:$PWD/.inputs/registry4k" python -B - <<'PY'
+          from pathlib import Path
+          import os
+          import application_admission as core
+          from tools.application_intake import review
+          work = Path(os.environ["APP_WORK"])
+          def read(folder):
+              return {f.name: f.read_bytes() for f in (work / folder).iterdir()}
+          result = review(selection_raw=(Path(core.__file__).parent / "applications/profile-9.json").read_bytes(),
+                          producer=(work.parent / "profile-producer-candidate/producer-evidence.json").read_bytes(),
+                          evidence=(work / "closure-evidence.json").read_bytes(),
+                          application_repo=Path(os.environ["APP_REPO"]), companion_repo=Path(os.environ["COMPANION_REPO"]),
+                          reference_wheels=read("reference"), tool_wheels=read("tools"), wheels=read("wheelhouse"),
+                          lock=(work / "requirements.lock").read_bytes())
+          (work / "registry-review.json").write_bytes(result)
+          PY
+          envdir="$(mktemp -d "$RUNNER_TEMP/editor.XXXXXX")"
+          python -IB -m venv --without-pip "$envdir"
+          python -IB -m pip --python "$envdir/bin/python" install --no-index --no-deps --no-cache-dir --no-compile --require-hashes --find-links "$APP_WORK/wheelhouse" -r "$APP_WORK/requirements.lock"
+          python -IB -m pip --python "$envdir/bin/python" check
+          export APP_SITE="$envdir/lib/python3.10/site-packages"
+          export PYTHONPATH="$APP_PATH:$PWD/src"
+          for mode in -B -BO; do
+            python "$mode" tests/application_review.py
+          done
