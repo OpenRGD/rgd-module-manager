@@ -1,7 +1,17 @@
-name: MOD-DIST-01D.4O application release admission
+name: MOD-DIST-01D.4P isolated application installation and recovery
 on:
   pull_request:
     paths:
+      - src/rgd_module_manager/application_installation.py
+      - src/rgd_module_manager/installation.py
+      - src/rgd_module_manager/jobs.py
+      - src/rgd_module_manager/wheel_stage.py
+      - src/rgd_module_manager/wheel_review.py
+      - src/rgd_module_manager/cli_execution.py
+      - tests/application_installation.py
+      - tests/owner_terminal.py
+      - tests/wheel_owner.py
+      - docs/MOD-DIST-01D.4P.md
       - src/rgd_module_manager/acquisition.py
       - src/rgd_module_manager/cli_eligibility.py
       - src/rgd_module_manager/_isolated_probe.py
@@ -32,7 +42,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: 7862ff61f8665cb883d01d6a1a38841e2a43e381
+          ref: 2bf42205003b4049a46b002fd0f6fa482f098215
           path: .inputs/core4k
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -70,7 +80,7 @@ jobs:
             python "$mode" tests/application_review.py
             python "$mode" tests/installed_dependency.py
           done
-      - name: Acquire the application and recheck all four states without Registry code
+      - name: Acquire, install, recover and verify the companion using the installed Profile adapter
         env:
           PIP_NO_INDEX: '1'
           PYTHONDONTWRITEBYTECODE: '1'
@@ -79,10 +89,11 @@ jobs:
           core="$PWD/.inputs/core4k/contracts"
           pair="$PWD/.inputs/application-publication/contracts"
           export PYTHONPATH="$APP_PATH:$core/release-admission/v0.1.0:$pair/release-admission/v0.2.0"
-          export PYTHONPATH="$PYTHONPATH:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0:$PWD/src"
+          export PYTHONPATH="$PYTHONPATH:$core/application-session/v0.1.0:$core/module-planning/v0.1.0:$core/manager-service/v0.1.0:$PWD/src"
           PY310="$(python -IB -c 'from pathlib import Path; import sys; print(Path(sys.executable).resolve(strict=True))')"
           export PY310
           for mode in -B -BO; do
             "$APP_WORK/reviewer/bin/python" "$mode" tests/application_publication.py
             "$APP_WORK/reviewer/bin/python" "$mode" tests/application_acquisition.py
+            "$APP_WORK/reviewer/bin/python" "$mode" tests/application_installation.py
           done

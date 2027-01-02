@@ -311,7 +311,7 @@ class Acquisition(Workspace):
         self.assertFalse(self.dest.exists())
 
 
-class ReleaseAdmission(Workspace):
+class ReleaseWorkspace(Workspace):
     def setUp(self):
         release = sample.WORK / "test-operational"
         pins = parse((release / "selections.json").read_bytes())
@@ -334,6 +334,8 @@ class ReleaseAdmission(Workspace):
         options = dict(self.kw, application=self.selection, registry_review=self.registry, site=self.site)
         return app.compare_companion(**dict(options, **kw))
 
+
+class ReleaseAdmission(ReleaseWorkspace):
     def test_selected_release_and_quiescent_site(self):
         with self.assertRaises(ValueError):
             self.acquire()

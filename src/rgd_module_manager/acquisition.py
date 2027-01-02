@@ -162,9 +162,11 @@ def _report(lock, lock_sha, host, rows, session, receipts):
 
 
 @contextmanager
-def _verified(*, prefix, config, request, lock, source=None, cli=None, application=None, commit_guard=False):
+def _verified(*, prefix, config, request, lock, source=None, cli=None, application=None, commit_guard=False, application_install=False):
     """Keep the same bytes and catalog lock through the final freshness check."""
     require(application is None or cli is None, "ARTIFACT_PROFILE_CONFLICT")
+    if application_install:
+        require(commit_guard and application is not None, "APPLICATION_RECHECK_REQUIRED")
     if commit_guard:
         require((cli is not None or application is not None) and source is None, "RECHECK_REQUIRED")
     root = inst.trusted_prefix(prefix)
@@ -209,8 +211,11 @@ def _verified(*, prefix, config, request, lock, source=None, cli=None, applicati
             if application is not None:
                 require(_input(request) == request_raw and _input(lock) == lock_raw and _input(config) == config_raw,
                         "APPLICATION_INPUT_CHANGED")
-                owner = application.publication
-                inst.inspect_parents(root, dict(id=owner.module_id, version=owner.module_version))
+                # The engine checks absence before staging and owns the atomic
+                # no-replace boundary. A completed install exists on readback.
+                if not application_install:
+                    owner = application.publication
+                    inst.inspect_parents(root, dict(id=owner.module_id, version=owner.module_version))
             _fresh(context)
 
         check()
@@ -222,7 +227,7 @@ def _verified(*, prefix, config, request, lock, source=None, cli=None, applicati
         def recheck():
             require(_input(lock) == lock_raw and read_set(destination) == materials,
                     "RETAINED_BYTES_CHANGED")
-            _fresh(context)
+            check()
 
         if commit_guard:
             yield report, materials, recheck

@@ -20,6 +20,12 @@ from .operations import Review, TTL
 POLICY = "openrgd.isolated-wheel-policy.v0.1-candidate"
 RECEIPT = "openrgd.isolated-wheel-receipt.v0.1-candidate"
 PROFILED_RECEIPT = "openrgd.isolated-wheel-receipt.v0.2-candidate"
+APPLICATION_POLICY = "openrgd.application-installation-policy.v0.1-candidate"
+APPLICATION_RECEIPT = "openrgd.application-installation-receipt.v0.1-candidate"
+APPLICATION_PINS = ("stable_inputs_sha256", "release_policy_sha256", "release_decision_sha256", "requirement_sha256",
+                    "site_inventory_sha256", "inventory_source_sha256", "companion_wheel_sha256",
+                    "companion_policy_sha256", "companion_attestation_sha256", "producer_lock_sha256",
+                    "admission_sha256", "artifact_set_sha256")
 PROFILE_PINS = ("release_policy_sha256", "profile_sha256")
 PINS = ("prefix_sha256", "lock_sha256", "artifact_sha256", "owner_policy_sha256", "interpreter_sha256")
 KEY = ("module_id", "module_version")
@@ -28,14 +34,16 @@ EFFECTS = dict(mode=inst.WHEEL_MODE, requires_explicit_approval=True, build_scri
 
 
 def policy(raw, request_raw):
+    doc = parse(raw)
+    application = type(doc) is dict and doc.get("schema_version") == APPLICATION_POLICY
     p = inst.shape(raw, ("schema_version", *PINS, *KEY, "host_id", "operator_uid", "extension_sha256",
-                         "not_before", "expires_at", "revoked", "grants_authority"), POLICY)
+                         "not_before", "expires_at", "revoked", "grants_authority"), APPLICATION_POLICY if application else POLICY)
     roots = decode("PlanRequest", request_raw)["roots"]
     ext = p["extension_sha256"]
     require(roots == [{k: p[k] for k in KEY}]
             and all(re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+-]{0,199}", p[k]) for k in KEY)
             and all(inst.sha_ok(p[k]) for k in PINS)
-            and type(ext) is list and all(map(inst.sha_ok, ext)) and ext == sorted(set(ext))
+            and type(ext) is list and (not application or not ext) and all(map(inst.sha_ok, ext)) and ext == sorted(set(ext))
             and type(p["operator_uid"]) is int and p["operator_uid"] > 0
             and type(p["host_id"]) is str and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}", p["host_id"])
             and type(p["not_before"]) is type(p["expires_at"]) is int
@@ -60,7 +68,13 @@ def audit(j, root):
     p = policy(j["policy_raw"], j["request_raw"])
     plan = parse(j["plan_raw"])
     require(plan["schema_version"] in inst.WHEEL_PLANS, "WHEEL_JOB_INPUT")
-    if plan["schema_version"] == inst.PROFILED_WHEEL_PLAN:
+    application = plan["schema_version"] == inst.APPLICATION_WHEEL_PLAN
+    require(application == (p["schema_version"] == APPLICATION_POLICY), "WHEEL_POLICY_SCOPE")
+    if application:
+        require(all(inst.sha_ok(plan[k]) for k in APPLICATION_PINS)
+                and digest(encode(plan["companion_requirement"])) == plan["requirement_sha256"]
+                and "profile_sha256" not in plan and "entry_point" not in plan, "APPLICATION_JOB_INPUT")
+    elif plan["schema_version"] == inst.PROFILED_WHEEL_PLAN:
         require(all(inst.sha_ok(plan[k]) for k in PROFILE_PINS), "WHEEL_PROFILE_PINS")
     else:
         require(set(plan).isdisjoint(PROFILE_PINS), "WHEEL_UNEXPECTED_PROFILE")
@@ -77,8 +91,10 @@ def audit(j, root):
 def receipt(plan_raw):
     p = parse(plan_raw)
     profiled = p["schema_version"] == inst.PROFILED_WHEEL_PLAN
-    return dict(schema_version=PROFILED_RECEIPT if profiled else RECEIPT,
-                **({k: p[k] for k in PROFILE_PINS} if profiled else {}),
+    version, pins = (PROFILED_RECEIPT, PROFILE_PINS) if profiled else (RECEIPT, ())
+    if p["schema_version"] == inst.APPLICATION_WHEEL_PLAN:
+        version, pins = APPLICATION_RECEIPT, APPLICATION_PINS
+    return dict(schema_version=version, **{k: p[k] for k in pins},
                 plan_sha256=digest(plan_raw), local_installation_committed=True,
                 local_installation_state="installed_inactive", runtime_evaluated=False, activation="HOLD",
                 actuation_enabled=False, grants_authority=False,

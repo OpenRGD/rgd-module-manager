@@ -33,7 +33,10 @@ class Selection:
 def from_owner(path, prefix, source, interpreter, interpreter_sha256, host_id):
     require(path is not None and not path.is_relative_to(prefix)
             and (source is None or not path.is_relative_to(source)), "APPLICATION_OWNER_PATH")
-    raw = acquisition._input(path)
+    return _decode_owner(acquisition._input(path), interpreter, interpreter_sha256, host_id)
+
+
+def _decode_owner(raw, interpreter, interpreter_sha256, host_id):
     doc = parse(raw)
     require(type(doc) is dict and doc.pop("grants_authority", None) is False, "APPLICATION_OWNER_SCOPE")
     version = doc.pop("schema_version", None)

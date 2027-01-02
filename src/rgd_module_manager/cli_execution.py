@@ -65,7 +65,7 @@ def _admit(bound, raw, declaration, command_id):
 def _bound(job, state):
     need(state["state"] == "SUCCEEDED", "CLI_INSTALLATION_REQUIRED")
     install = parse(job["plan_raw"])
-    need(install["schema_version"] in inst.WHEEL_PLANS and install["mode"] == inst.WHEEL_MODE,
+    need(install["schema_version"] in inst.CLI_WHEEL_PLANS and install["mode"] == inst.WHEEL_MODE,
          "CLI_WHEEL_REQUIRED")
     entry = install["entry_point"]
     need(entry["group"] == "console_scripts" and entry["execution"] == {

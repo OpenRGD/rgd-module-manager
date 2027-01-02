@@ -248,6 +248,16 @@ class JobJournal:
             need(encode_proposal(receipt)==states[jid]["receipt_raw"],"JOB_RECEIPT_MISMATCH")
             return receipt
 
+    def companion_receipt(self,jid):
+        """Trusted local handoff only. Rebuild under both locks and an authenticated catalog session."""
+        from .application_installation import handoff
+        valid_id(jid)
+        with self._coordinator(),inst.writer_lock(self.root),self._db() as db:
+            jobs,states,_=self._audit(db)
+            need(jid in jobs and states[jid]["state"]=="SUCCEEDED","JOB_NO_RECEIPT")
+            return handoff(self.engine,jobs[jid],states[jid],self._operation_proof(db,jid,"submit"),
+                           self._operation_proof(db,jid,"run"))
+
     def submit(self,*,job_id,plan_raw,policy_raw,request_raw,confirmation,authorize=None):
         valid_id(job_id)
         with self._coordinator(),self._db(True) as db:
@@ -284,8 +294,13 @@ class JobJournal:
             orphan=inst.exists(final.parent) and any(x.name.startswith(inst.STAGE_PREFIX) for x in final.parent.iterdir())
             if orphan:return "RECOVERY_REQUIRED","AMBIGUOUS_LOCAL_STATE",None
             if inst.exists(final):
-                receipt=(self.engine.wheel_receipt(j["plan_raw"]) if p["schema_version"] in inst.WHEEL_PLANS
-                         else self.engine.receipt(*key))
+                if p["schema_version"]==inst.APPLICATION_WHEEL_PLAN:
+                    from .application_installation import current_installation
+                    receipt,_=current_installation(self.engine,j)
+                elif p["schema_version"] in inst.WHEEL_PLANS:
+                    receipt=self.engine.wheel_receipt(j["plan_raw"])
+                else:
+                    receipt=self.engine.receipt(*key)
                 r=encode_proposal(receipt)
                 check_receipt(r,j["plan_raw"])
                 # Recover durable directory entry after possible lost ACK.

@@ -30,6 +30,7 @@ class WheelSource:
     lock: Path
     policy: Path
     interpreter: Path
+    application_selection: Path | None = None
 
     def inputs(self):
         from .acquisition import _input
@@ -48,6 +49,16 @@ def _inventory(files):
     return digest(encode([[name, len(data), digest(data)] for name, data in sorted(files.items())]))
 
 
+def _environment(exe, target):
+    python = target["python"]
+    site = f'env/lib/python{python.rsplit(".", 1)[0]}/site-packages'
+    require(str(exe).isprintable() and str(exe.parent).strip() == str(exe.parent),
+            "WHEEL_INTERPRETER_PATH")
+    # Minimal PEP 405 environment. No staging paths, activation scripts, pip or bytecode.
+    cfg = f"home = {exe.parent}\ninclude-system-site-packages = false\nversion = {python}\n"
+    return {CONFIG: cfg.encode()}, site
+
+
 def _payload(exe, report, row, materials):
     import native_wheel
     import wheel_inspection
@@ -55,24 +66,28 @@ def _payload(exe, report, row, materials):
     runtime = materials["runtime"]
     evidence = parse(runtime["evidence.json"])
     target = report["target"]
-    python = target["python"]
-    site = f'env/lib/python{python.rsplit(".", 1)[0]}/site-packages'
-    require(str(exe).isprintable() and str(exe.parent).strip() == str(exe.parent),
-            "WHEEL_INTERPRETER_PATH")
-    # Minimal PEP 405 environment. No staging paths, activation scripts, pip or bytecode.
-    cfg = f"home = {exe.parent}\ninclude-system-site-packages = false\nversion = {python}\n"
-    files = {CONFIG: cfg.encode()}
-    wheels = []
-    total = len(files[CONFIG])
-    for entry in [evidence["root"], *evidence["dependencies"]]:
+
+    def checked(entry):
         name = entry["filename"]
         raw = (materials if name == row["artifact"]["filename"] else runtime)[name]
         require(digest(raw) == entry["sha256"], "WHEEL_DIGEST")
         if entry["native"]:
             dist = name.split("-", 1)[0] + "-" + entry["version"] + ".dist-info"
             archive, _, _ = native_wheel.read_native(raw, dist, target["soabi"])
-        else:
-            archive = wheel_inspection.read_archive(raw)
+            return archive
+        return wheel_inspection.read_archive(raw)
+
+    entries = [evidence["root"], *evidence["dependencies"]]
+    return _assemble(exe, target, entries, checked)
+
+
+def _assemble(exe, target, entries, checked):
+    """Apply one layout and aggregate bound to either verified archive profile."""
+    files, site = _environment(exe, target)
+    wheels = []
+    total = len(files[CONFIG])
+    for entry in entries:
+        archive = checked(entry)
         for key, data in archive.items():
             dest = site + "/" + key
             total += len(data)
@@ -84,17 +99,27 @@ def _payload(exe, report, row, materials):
 
 
 @contextmanager
-def verified(root, source, policy_raw, request_raw):
+def verified(root, source, policy_raw, request_raw, *, installed=False):
     """Reuse the exact D.4F retained bytes under the same exclusive catalog session."""
     from . import acquisition, cli_eligibility as cli
     try:
         require(type(source) is WheelSource and store.private(root) == root, "WHEEL_SOURCE_REQUIRED")
         p = review.policy(policy_raw, request_raw)
-        review.active(p)
+        if installed:
+            # Readback of existing evidence never renews authority to install.
+            require(p["operator_uid"] == os.geteuid(), "WHEEL_OWNER_DENIED")
+        else:
+            review.active(p)
         inputs = dict(policy_raw=policy_raw, request_raw=request_raw)
         require(source.inputs() == inputs and p["prefix_sha256"] == inst.prefix_digest(root),
                 "WHEEL_SCOPE_CHANGED")
         config = acquisition._input(source.config)
+        if p["schema_version"] == review.APPLICATION_POLICY:
+            from .application_installation import application_bundle
+            with application_bundle(root, source, p, inputs, config, installed=installed) as bundle:
+                yield bundle
+            return
+        require(source.application_selection is None and not installed, "WHEEL_PROFILE_CONFLICT")
         selection = cli.Selection(source.interpreter, p["interpreter_sha256"], p["host_id"],
                                   [(p["artifact_sha256"], p["owner_policy_sha256"])], p["extension_sha256"])
         with acquisition._verified(prefix=root, config=source.config, request=source.request, lock=source.lock,
@@ -158,7 +183,7 @@ def _read(path, limit):
     return raw
 
 
-def _inspect(folder, raw):
+def _inspect(folder, raw, *, measured=False):
     plan = parse(raw)
     _private_directory(folder)
     receipt = review.receipt(raw)
@@ -195,10 +220,10 @@ def _inspect(folder, raw):
     require(digest(os.fsencode(target)) == plan["interpreter_path_sha256"]
             and Path(target).resolve(strict=True) == Path(target), "WHEEL_BASE_LINK")
     inst.check_interpreter(Path(target), plan["interpreter_sha256"])
-    return receipt
+    return (receipt, files) if measured else receipt
 
 
-def inspect_install(root, raw):
+def inspect_install(root, raw, *, measured=False):
     """Historical verification reads files only. It never runs even the base interpreter."""
     p = parse(raw)
     require(p["schema_version"] in inst.WHEEL_PLANS and p["prefix_sha256"] == inst.prefix_digest(root)
@@ -208,7 +233,7 @@ def inspect_install(root, raw):
     try:
         for directory in (parent.parent, parent):
             inst.private_dir(directory)
-        return _inspect(parent / p["module_version"], raw)
+        return _inspect(parent / p["module_version"], raw, measured=measured)
     except (OSError, ValueError, RuntimeError) as exc:
         raise inst.InstallError("WHEEL_INSTALLATION_INVALID") from exc
 
