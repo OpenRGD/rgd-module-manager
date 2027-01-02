@@ -68,6 +68,14 @@ user, mount, IPC, PID and UTS namespaces, libseccomp and the selected
 system libraries. The qualified target is CPython 3.10.22. Missing support
 fails closed. Never elevate the payload or disable host protections.
 
+The [host check](../tests/cli_host.py) first boots an empty payload and
+expects refusal at EOF. On disposable Ubuntu 24.04 GitHub runners only,
+[the test setup](../.github/cli-test-host.sh) adds the distribution's
+[application-specific user namespace permission](https://documentation.ubuntu.com/release-notes/24.04/)
+for the packaged `/usr/bin/bwrap` when required. It removes the temporary
+profile on step exit. There is no system-wide sysctl change. The Manager
+and local driver never install tools or configure host security.
+
 - The Manager reopens the authenticated catalog under its lock, reselects
   the publication against the original request and lock, and verifies the
   actual installed files, interpreter and receipt. It repeats integrity

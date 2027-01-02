@@ -64,6 +64,7 @@ jobs:
           fi
           /usr/bin/bwrap --version
           test -r /lib/x86_64-linux-gnu/libseccomp.so.2
+          source .github/cli-test-host.sh
           PYTHONPATH="$PWD/src:$PWD/.upstream/core/contracts/module-publication/v0.1.0" \
             python -B tests/cli_host.py "${{ steps.cli-target.outputs.python-path }}"
       - name: Verify exact pins, Console parity and actual relocated consumer
@@ -178,7 +179,9 @@ jobs:
           persist-credentials: false
       - name: Verify published CLI acquisition, isolated installation and contained status
         if: matrix.python == '3.12'
-        run: bash scripts/check_cli_distribution.sh .upstream "$RUNNER_TEMP" "${{ steps.cli-target.outputs.python-path }}"
+        run: |
+          source .github/cli-test-host.sh
+          bash scripts/check_cli_distribution.sh .upstream "$RUNNER_TEMP" "${{ steps.cli-target.outputs.python-path }}"
       - name: Pinned legacy source and Cargo build smoke
         if: matrix.python == '3.12'
         env:
