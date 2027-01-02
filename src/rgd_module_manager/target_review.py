@@ -92,12 +92,22 @@ def _publishers(files, owner_sha, policy, evidence_raw, lock, root, wheels, *, b
 
 
 def _review(row, receipt, root, owner_sha, files, python, tags, permitted, verify_publishers,
-            *, builder_sha=None):
+            *, builder_sha=None, cli_scope=None):
     approval = receipt["approval"]
     require(approval["admission_sha256"] == row["admission_sha256"]
             and digest(encode(receipt)) == row["publication_receipt_sha256"], "TARGET_RECEIPT")
     policy = files["release-policy.json"]
-    pin = evidence.select(policy, approval, owner_sha, python)
+    profile = {}
+    if cli_scope is None:
+        target = policy
+        pin = evidence.select(policy, approval, owner_sha, python)
+    else:
+        import cli_runtime_profile as runtime
+
+        admission, pin = cli_scope
+        target, declaration = runtime.resolve(policy, approval, admission, owner_sha, python, pin)
+        if declaration is not None:
+            profile["runtime_profile"] = runtime.inspect(declaration)
     raw = files["evidence.json"]
     require(digest(raw) == pin, "TARGET_EVIDENCE")
     claim = parse(raw)
@@ -113,9 +123,9 @@ def _review(row, receipt, root, owner_sha, files, python, tags, permitted, verif
                              license_sha256=claim["source_license_sha256"])
     require(all(tags.intersection(item["tags"]) for item in [result["root"], *result["dependencies"]]),
             "TARGET_LOCAL_TAGS")
-    publishers = _publishers(files["origin"], owner_sha, policy, raw, lock, root, payloads,
+    publishers = _publishers(files["origin"], owner_sha, target, raw, lock, root, payloads,
                              builder_sha=builder_sha) if verify_publishers else {}
-    return dict(**publishers, module_id=row["module_id"], module_version=row["module_version"],
+    return dict(**publishers, **profile, module_id=row["module_id"], module_version=row["module_version"],
                 admission_sha256=row["admission_sha256"], artifact_sha256=digest(root),
                 publication_receipt_sha256=row["publication_receipt_sha256"],
                 release_policy_sha256=digest(policy), owner_policy_sha256=owner_sha,

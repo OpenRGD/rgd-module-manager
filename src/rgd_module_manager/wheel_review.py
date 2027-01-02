@@ -19,6 +19,8 @@ from .operations import Review, TTL
 
 POLICY = "openrgd.isolated-wheel-policy.v0.1-candidate"
 RECEIPT = "openrgd.isolated-wheel-receipt.v0.1-candidate"
+PROFILED_RECEIPT = "openrgd.isolated-wheel-receipt.v0.2-candidate"
+PROFILE_PINS = ("release_policy_sha256", "profile_sha256")
 PINS = ("prefix_sha256", "lock_sha256", "artifact_sha256", "owner_policy_sha256", "interpreter_sha256")
 KEY = ("module_id", "module_version")
 EFFECTS = dict(mode=inst.WHEEL_MODE, requires_explicit_approval=True, build_scripts_may_execute=False,
@@ -57,7 +59,12 @@ def audit(j, root):
     """Check history independently of live authority, expiration or catalog availability."""
     p = policy(j["policy_raw"], j["request_raw"])
     plan = parse(j["plan_raw"])
-    expected = dict(schema_version=inst.WHEEL_PLAN, **EFFECTS, policy_sha256=digest(j["policy_raw"]),
+    require(plan["schema_version"] in inst.WHEEL_PLANS, "WHEEL_JOB_INPUT")
+    if plan["schema_version"] == inst.PROFILED_WHEEL_PLAN:
+        require(all(inst.sha_ok(plan[k]) for k in PROFILE_PINS), "WHEEL_PROFILE_PINS")
+    else:
+        require(set(plan).isdisjoint(PROFILE_PINS), "WHEEL_UNEXPECTED_PROFILE")
+    expected = dict(schema_version=plan["schema_version"], **EFFECTS, policy_sha256=digest(j["policy_raw"]),
                     request_sha256=digest(j["request_raw"]), destination=destination(p),
                     not_before=p["not_before"], expires_at=p["expires_at"],
                     **{k: p[k] for k in (*PINS, *KEY, "operator_uid", "host_id", "extension_sha256")})
@@ -69,7 +76,10 @@ def audit(j, root):
 
 def receipt(plan_raw):
     p = parse(plan_raw)
-    return dict(schema_version=RECEIPT, plan_sha256=digest(plan_raw), local_installation_committed=True,
+    profiled = p["schema_version"] == inst.PROFILED_WHEEL_PLAN
+    return dict(schema_version=PROFILED_RECEIPT if profiled else RECEIPT,
+                **({k: p[k] for k in PROFILE_PINS} if profiled else {}),
+                plan_sha256=digest(plan_raw), local_installation_committed=True,
                 local_installation_state="installed_inactive", runtime_evaluated=False, activation="HOLD",
                 actuation_enabled=False, grants_authority=False,
                 **{k: p[k] for k in (*KEY, *PINS, "mode", "environment_key_sha256", "publication_receipt_sha256",

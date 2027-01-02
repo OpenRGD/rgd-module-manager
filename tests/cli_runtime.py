@@ -53,6 +53,8 @@ class RuntimeCase(WheelCase):
                 self.root, fixture.PYTHON, self.jid, boundary]
         if command is not None:
             args.append(command)
+            if self.profile_choice is not None:
+                args.append("--published")
         ids = []
 
         def answer(data):

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D.4F acquisition, D.4G installation and D.4H/4I contained CLI commands. Test-only producer preparation uses Registry #18.
+# D.4F acquisition, D.4G installation and D.4H–J contained CLI commands with Registry #19 test inputs.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 upstream="$(cd "$1" && pwd)"
@@ -15,9 +15,9 @@ pin() {
     test -z "$(git -C "$upstream/$1" ls-files --others)"
 }
 pin core_published a6829a7341213568519210a4ebfd3ae0a0f14f02
-pin core_cli a1066436aec8e2efc3dc328261d2fb3052c77329
+pin core_cli d30a2ad489ca8bdc2cb8ac45d3e0251a2988a9ad
 pin core_r04 32fd3c2ac5d7766c9871ba10ed938806a41717f1
-pin registry_cli a8cca7b85eed8acd8d6aae03ed905036b11e0439
+pin registry_cli 39d751a7a3b0f268807ccf29db184690a213f61e
 pin cognition_cli c0a1f4aea9db3a890079e2c3b3014c50870d33ad
 pin periph_review 7741790b65da1ebbd3ee1127162ab98bc89e4300
 test "$("$PY310" -IBS -c 'import platform; print(platform.python_version())')" = "3.10.22"
@@ -44,6 +44,9 @@ bash "$registry/tests_published/prepare_producers.sh" "$upstream/periph_review" 
     "$work" "$PY310" "$RGD_TOOL_WHEELS"
 export PIP_NO_INDEX=1
 build="$shared/build-provenance/v0.3.0"
+# The Manager authoring examples mirror Core. Neither is loaded as a grant.
+cmp "$build/cli-runtime.example.json" "$root/contracts/cli-runtime/v0.1.0/example.json"
+cmp "$build/cli-runtime.schema.json" "$root/contracts/cli-runtime/v0.1.0/cli-runtime.schema.json"
 consumer="$root/src:$core/release-admission/v0.2.0"
 for name in module-publication release-ledger release-admission module-planning manager-service publication-trust build-provenance; do
     consumer="$consumer:$core/$name/v0.1.0"
@@ -55,7 +58,7 @@ export RGD_CAPTURE="$registry/tests_projected/independent-preview.json"
 export PYTHONPATH="$shared/release-admission/v0.1.0:$PAIRED_CONSUMER:$registry:$registry/tests_admission:$registry/tests_published:$registry/tests_ledger:$registry/tests_trust"
 python -B "$build/conformance.py" "$cog" "$work/reference"
 for mode in -B -BO; do
-    for suite in cli_acquisition wheel_install cli_runtime cli_admission; do
+    for suite in cli_acquisition wheel_install cli_runtime cli_admission cli_publication; do
         python "$mode" "$root/tests/$suite.py" "$work/observed" "$cog" \
             "$work/reference"/rgd_cognition-*.whl "$work/tools" "$runner/publisher-proofs" \
             "$root" "$upstream/core_published"

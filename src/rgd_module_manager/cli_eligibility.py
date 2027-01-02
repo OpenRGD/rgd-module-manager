@@ -20,6 +20,7 @@ from .artifact_evidence import require
 
 DECLARATION = {"manifest.json", "extension.json", "mapping.json", "materials.json", "builder-review.json"}
 FORMAT = "openrgd.manager-cli-eligibility.v0.1-candidate"
+PROFILED_FORMAT = "openrgd.manager-cli-eligibility.v0.2-candidate"
 
 
 @dataclass(frozen=True)
@@ -125,11 +126,10 @@ def _release(admission, files, receipt, owner_sha, observed, tags, permitted):
     row["publication_receipt_sha256"] = digest(encode(receipt))
     runtime = files["runtime"]
     root = files[admission["artifact"]["filename"]]
-    require(owner_sha == report["owner_policy_sha256"]
-            and runtime["release-policy.json"] == target_evidence.release_policy(
-                owner_sha, row["admission_sha256"], {python: builder["evidence_sha256"]}), "CLI_POLICY")
+    require(owner_sha == report["owner_policy_sha256"], "CLI_POLICY")
     checked = target_review._review(row, receipt, root, owner_sha, runtime, python, tags, permitted, True,
-                                    builder_sha=report["builder_review_sha256"])
+                                    builder_sha=report["builder_review_sha256"],
+                                    cli_scope=(admission, builder["evidence_sha256"]))
     publishers = checked.pop("publisher_review")
     require(encode(cli.provenance_report(binding, materials, builder, publishers)) == files["provenance.json"]
             and materials["producer_lock"]["size_bytes"] == len(runtime["origin"]["producer.lock"])
@@ -164,7 +164,8 @@ def assess_set(prefix, source, plan, lock_sha, selected, materials, host, sessio
     count = sum(r["verified_publishers"] for r in rows)
     require(count == sum(r["dependencies"] for r in rows), "PUBLISHER_COUNT")
     report = acquisition._report(plan, lock_sha, host, rows, session, receipts)
-    report.update(schema_version=FORMAT, **observed, prefix_sha256=prefix_sha,
+    version = PROFILED_FORMAT if any("runtime_profile" in row for row in rows) else FORMAT
+    report.update(schema_version=version, **observed, prefix_sha256=prefix_sha,
                   assessed_install_profile="ISOLATED_ON_DEMAND_CLI", target_evidence_verified=True,
                   target_compatibility_verified=True, package_dependencies_resolved=True, verified_publishers=count,
                   dependency_publishers_verified=count > 0, dependency_build_provenance_verified=False,

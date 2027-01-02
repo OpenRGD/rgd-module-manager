@@ -106,7 +106,12 @@ def verified(root, source, policy_raw, request_raw):
             require(all(row[k] == p[k] for k in (*review.KEY, "artifact_sha256", "owner_policy_sha256",
                                                   "extension_sha256")), "WHEEL_RELEASE")
             files, wheels, site = _payload(source.interpreter, report, row, materials[p["artifact_sha256"][7:]])
-            plan = encode(dict(schema_version=inst.WHEEL_PLAN, **review.EFFECTS,
+            identity = dict(schema_version=inst.WHEEL_PLAN)
+            if "runtime_profile" in row:
+                identity.update(schema_version=inst.PROFILED_WHEEL_PLAN,
+                                release_policy_sha256=row["release_policy_sha256"],
+                                profile_sha256=row["runtime_profile"]["profile_sha256"])
+            plan = encode(dict(**identity, **review.EFFECTS,
                                policy_sha256=digest(policy_raw), request_sha256=digest(request_raw),
                                not_before=p["not_before"], expires_at=p["expires_at"],
                                config_sha256=digest(config), assessment_sha256=digest(encode(report)),
@@ -196,7 +201,7 @@ def _inspect(folder, raw):
 def inspect_install(root, raw):
     """Historical verification reads files only. It never runs even the base interpreter."""
     p = parse(raw)
-    require(p["schema_version"] == inst.WHEEL_PLAN and p["prefix_sha256"] == inst.prefix_digest(root)
+    require(p["schema_version"] in inst.WHEEL_PLANS and p["prefix_sha256"] == inst.prefix_digest(root)
             and all(isinstance(p[k], str) and p[k] not in ("", ".", "..") and "/" not in p[k]
                     for k in review.KEY), "WHEEL_SCOPE_CHANGED")
     parent = root / "modules" / p["module_id"]

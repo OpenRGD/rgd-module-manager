@@ -28,6 +28,8 @@ REQUEST="openrgd.legacy-install-request.v0.1-candidate"
 PLAN="openrgd.legacy-install-plan.v0.1-candidate"
 RECEIPT="openrgd.legacy-install-receipt.v0.1-candidate"
 WHEEL_PLAN="openrgd.isolated-wheel-plan.v0.1-candidate"
+PROFILED_WHEEL_PLAN="openrgd.isolated-wheel-plan.v0.2-candidate"
+WHEEL_PLANS=(WHEEL_PLAN,PROFILED_WHEEL_PLAN)
 WHEEL_MODE="isolated_wheel"
 MODES=("source_only","build")
 HEX=re.compile(r"sha256:[a-f0-9]{64}")
@@ -205,7 +207,7 @@ def publish_noreplace(stage,final):
 def approval_phrase(plan_raw):
     try:p=parse(plan_raw)
     except ProposalError as e:raise InstallError("INSTALL_PLAN_INVALID") from e
-    require(type(p) is dict and p.get("schema_version") in (PLAN,WHEEL_PLAN),"INSTALL_PLAN_INVALID")
+    require(type(p) is dict and p.get("schema_version") in (PLAN,*WHEEL_PLANS),"INSTALL_PLAN_INVALID")
     return f'INSTALL {p["module_id"]}@{p["module_version"]} {p["mode"]} {digest(plan_raw)}'
 
 class InstallationEngine:

@@ -51,7 +51,7 @@ def valid_id(jid):
 
 def check_receipt(raw,plan_raw):
     p=parse(plan_raw);r=parse(raw)
-    if p["schema_version"]==inst.WHEEL_PLAN:
+    if p["schema_version"] in inst.WHEEL_PLANS:
         from .wheel_review import receipt
         need(raw==encode_proposal(receipt(plan_raw)),"JOB_RECEIPT_MISMATCH")
         return r
@@ -146,7 +146,7 @@ class JobJournal:
         wheel_jobs=[]
         for jid,j in jobs.items():
             valid_id(jid);p=parse(j["plan_raw"])
-            if p["schema_version"]==inst.WHEEL_PLAN:
+            if p["schema_version"] in inst.WHEEL_PLANS:
                 from .wheel_review import audit
                 audit(j,self.root)
                 wheel_jobs.append(jid)
@@ -182,7 +182,7 @@ class JobJournal:
         db.execute("INSERT INTO events VALUES (?,?,?,?,?)",(seq+1,jid,state,reason,receipt))
     def _result(self,j,ev):
         p=parse(j["plan_raw"])
-        version="0.2" if p["schema_version"]==inst.WHEEL_PLAN else "0.1"
+        version="0.2" if p["schema_version"] in inst.WHEEL_PLANS else "0.1"
         return {"schema_version":f"openrgd.local-install-job.v{version}-candidate",
                 "job_id":j["job_id"],"module_id":p["module_id"],"module_version":p["module_version"],
                 "mode":p["mode"],"plan_sha256":j["plan_sha256"],"state":ev["state"],
@@ -223,13 +223,13 @@ class JobJournal:
             jobs,states,_=self._audit(db)
             if jid not in jobs:return None
             proofs=[self._operation_proof(db,jid,phase) for phase in ("submit","run")]
-            if any(proofs) and parse(jobs[jid]["plan_raw"])["schema_version"]!=inst.WHEEL_PLAN:
+            if any(proofs) and parse(jobs[jid]["plan_raw"])["schema_version"] not in inst.WHEEL_PLANS:
                 from .operation_contract import verify_proof
                 for proof in proofs:
                     if proof is not None:verify_proof(proof,jid,jobs[jid]["plan_raw"])
             return self._result(jobs[jid],states[jid]),states[jid]["receipt_raw"],*proofs
     def _approval(self,jid,plan_raw,authorize):
-        if parse(plan_raw)["schema_version"]==inst.WHEEL_PLAN:
+        if parse(plan_raw)["schema_version"] in inst.WHEEL_PLANS:
             from .wheel_review import LocalApproval
             need(type(authorize) is LocalApproval and authorize.engine is self.engine,
                  "JOB_OPERATOR_APPROVAL_REQUIRED")
@@ -243,7 +243,7 @@ class JobJournal:
             jobs,states,_=self._audit(db)
             need(jid in jobs and states[jid]["state"]=="SUCCEEDED","JOB_NO_RECEIPT")
             raw=jobs[jid]["plan_raw"]
-            need(parse(raw)["schema_version"]==inst.WHEEL_PLAN,"WHEEL_JOB_REQUIRED")
+            need(parse(raw)["schema_version"] in inst.WHEEL_PLANS,"WHEEL_JOB_REQUIRED")
             receipt=self.engine.wheel_receipt(raw)
             need(encode_proposal(receipt)==states[jid]["receipt_raw"],"JOB_RECEIPT_MISMATCH")
             return receipt
@@ -284,7 +284,7 @@ class JobJournal:
             orphan=inst.exists(final.parent) and any(x.name.startswith(inst.STAGE_PREFIX) for x in final.parent.iterdir())
             if orphan:return "RECOVERY_REQUIRED","AMBIGUOUS_LOCAL_STATE",None
             if inst.exists(final):
-                receipt=(self.engine.wheel_receipt(j["plan_raw"]) if p["schema_version"]==inst.WHEEL_PLAN
+                receipt=(self.engine.wheel_receipt(j["plan_raw"]) if p["schema_version"] in inst.WHEEL_PLANS
                          else self.engine.receipt(*key))
                 r=encode_proposal(receipt)
                 check_receipt(r,j["plan_raw"])
@@ -322,7 +322,7 @@ class JobJournal:
             if on_running is not None:on_running()
             failure=False
             try:
-                if parse(j["plan_raw"])["schema_version"]==inst.WHEEL_PLAN:
+                if parse(j["plan_raw"])["schema_version"] in inst.WHEEL_PLANS:
                     self.engine._apply_wheels(j,authorize)
                 else:
                     self.engine.apply(plan_raw=j["plan_raw"],policy_raw=policy_raw,request_raw=request_raw,

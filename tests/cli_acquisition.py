@@ -21,6 +21,8 @@ KEY = registry.KEY
 
 
 class CliCase(PublishedCase):
+    profile_choice = None
+
     @classmethod
     def setUpClass(cls):
         # Reuse the exact D.4E writer and its D.4D source, proof and signing fixtures.
@@ -29,6 +31,8 @@ class CliCase(PublishedCase):
         x = cls.x = registry.CliApproval()
         cls.addClassCleanup(x.doCleanups)
         x.setUp()
+        if cls.profile_choice is not None:
+            x.attach_profile(*cls.profile_choice)
         cls.keys = [KEY]
         cls.receipt = registry.publish(**x.publication(3))
         cls.views = [x.prior, registry.outbox(x.ledger, x.manifests, prior=x.prior)]
