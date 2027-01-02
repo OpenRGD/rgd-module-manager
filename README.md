@@ -27,6 +27,8 @@ Implemented:
 
 - [Authorized isolated wheel installation and recovery](docs/MOD-DIST-01D.4G.md) uses the local Manager operator, InstallationEngine and JobJournal for a single published CLI in a private prefix. The installed environment remains inactive. The existing network profiles exclude wheel jobs.
 
+- [Authorized on-demand CLI execution and containment](docs/MOD-DIST-01D.4H.md) adds a separate local decision to run the installed entry point once with `status`. The Manager checks current publication, consent, integrity and the expected response. No persistent activation or remote launch.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.

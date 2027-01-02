@@ -129,7 +129,9 @@ class JobJournal:
                  "JOB_LOCK_UNSAFE")
             try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
             except BlockingIOError as e:raise JobError("JOB_BUSY") from e
-            yield
+            # The on-demand supervisor can retain this same open-file lock
+            # until its isolated child exits, including across owner death.
+            yield fd
         except OSError as e:raise JobError("JOB_LOCK_FAILED") from e
         finally:
             if fd is not None:os.close(fd)

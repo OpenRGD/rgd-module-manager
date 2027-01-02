@@ -90,12 +90,18 @@ def _confirm(review):
     """No stdin, caller-supplied yes flag, log of the answer or producer-controlled terminal escapes."""
     jid = review.value["job_id"]
     phrase = inst.approval_phrase(encode(review.value["plan"])) + " JOB " + jid
+    terminal_consent(review.result(), "Approve this offline installation only. No build, launch or activation.",
+                     phrase, "WHEEL_APPROVAL_REQUIRED")
+
+
+def terminal_consent(details, message, phrase, error):
+    """Owner-only prompt shared by two distinct, digest-bound actions."""
     with open("/dev/tty", "r", encoding="utf-8") as reader, open("/dev/tty", "w", encoding="utf-8") as out:
         require(reader.isatty() and out.isatty(), "WHEEL_TERMINAL_REQUIRED")
-        print(json.dumps(review.result(), indent=2, ensure_ascii=True), file=out)
-        print("Approve this offline installation only. No build, launch or activation.\nType exactly:\n" + phrase,
+        print(json.dumps(details, indent=2, ensure_ascii=True), file=out)
+        print(message + "\nType exactly:\n" + phrase,
               file=out, flush=True)
-        require(reader.readline(512) == phrase + "\n", "WHEEL_APPROVAL_REQUIRED")
+        require(reader.readline(512) == phrase + "\n", error)
 
 
 class LocalApproval:
