@@ -64,11 +64,15 @@ def _match_report(raw, paired):
     return doc, result, owner
 
 
+def _source_files(files):
+    return {path[len("openrgd/"):]: value for path, value in files.items() if path.startswith("openrgd/")}
+
+
 def _installed_core(materials, files):
     """Hash the installed source inventory in Profile's existing comparison format."""
     payload = parse(materials)
     source = payload["companion"]["source"]
-    sources = {path[len("openrgd/"):]: value for path, value in files.items() if path.startswith("openrgd/")}
+    sources = _source_files(files)
     core, = (p for p in payload["dependencies"]["packages"] if p["name"] == "rgd")
     inventory = digest(encode(dict(commit=source["git_commit"], version=core["version"],
                                    url=source["repository_uri"] + ".git", source_files=sources)))

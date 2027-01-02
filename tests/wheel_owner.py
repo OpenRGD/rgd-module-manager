@@ -15,9 +15,11 @@ from rgd_module_manager.wheel_stage import WheelSource
 def main():
     fcntl.ioctl(0, termios.TIOCSCTTY, 0)
     folder, exe = map(Path, sys.argv[1:3])
-    jid, expected, boundary = sys.argv[3:]
+    jid, expected, boundary = sys.argv[3:6]
+    app = sys.argv[6:] == ["application"]
     source = WheelSource(folder / "config.json", folder / "request.json", folder / "lock.json",
-                         folder / "owner.json", exe)
+                         folder / ("install-policy.json" if app else "owner.json"), exe,
+                         folder / "owner.json" if app else None)
     engine = inst.InstallationEngine.for_wheels(folder / "prefix", source)
     journal = JobJournal(engine)
     inputs = source.inputs()
@@ -37,7 +39,7 @@ def main():
     publish = inst.publish_noreplace
 
     def stop(stage, final):
-        if any(name in sys.modules for name in ("rgd_registry", "tools.cli_publication", "rgd_cognition")):
+        if any(name in sys.modules for name in ("rgd_registry", "tools.cli_publication", "rgd_cognition", "rgd_profile", "openrgd")):
             raise ValueError("OWNER_IMPORT")
         if boundary == "stage":
             os._exit(71)
