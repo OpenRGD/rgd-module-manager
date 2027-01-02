@@ -75,7 +75,7 @@ class Consumer(unittest.TestCase):
         self.prefix.mkdir(mode=0o700)
         self.config = self.root / "config.json"
 
-    def update(self, phase, corrupt=False):
+    def update(self, phase, corrupt=False, *, host=None):
         first = phase == "reserved"
         pins = {k + "_sha256": PINS[phase][k + "_sha256"] for k in ("catalog", "published", "timestamp")}
         with tempfile.TemporaryDirectory(dir=self.root) as tmp:
@@ -91,7 +91,7 @@ class Consumer(unittest.TestCase):
             preview = parse((directory / "catalog.json").read_bytes())
             inputs = dict(pins, root_sha256=PINS["reserved"]["root_sha256"])
             self.config.write_bytes(encode(dict(schema_version=catalog.PAIRED_CONFIG, grants_authority=False,
-                host=fixture_host(), policy=fixture_policy([KEY], catalog_id=preview["catalog_id"],
+                host=host or fixture_host(), policy=fixture_policy([KEY], catalog_id=preview["catalog_id"],
                                                           ledger_id=preview["ledger_id"]), **inputs)))
             self.config.chmod(0o600)
             with catalog.provision(self.prefix, self.config, bundle=directory, bootstrap=first) as ctx:

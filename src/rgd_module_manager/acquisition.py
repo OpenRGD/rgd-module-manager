@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+from functools import partial
 from itertools import islice
 import os
 from pathlib import Path
@@ -93,7 +94,7 @@ def _read_set(path, selected, *, cli=False):
 
 
 def _stage_files(folder, files):
-    # The only nested directories are the exact runtime and origin inventories.
+    # Only the closed inventories constructed by a profile reader reach this writer.
     for name, raw in files.items():
         path = folder / name
         if isinstance(raw, dict):
@@ -109,7 +110,7 @@ def _fresh(context):
     require(context["preview_valid"](), "CATALOG_EXPIRED")
 
 
-def _commit(directory, destination, materials, selected, context, *, cli=False):
+def _commit(directory, destination, materials, read_set, check):
     # Reuse the Manager's local writer and atomic no-replace implementation.
     # This area never contains installed modules or executable entry points.
     with inst.writer_lock(directory.parent):
@@ -119,8 +120,8 @@ def _commit(directory, destination, materials, selected, context, *, cli=False):
             stage = Path(tmp)
             _stage_files(stage, materials)
             inst.sync_stage(stage)
-            require(_read_set(stage, selected, cli=cli) == materials, "STAGED_BYTES_CHANGED")
-            _fresh(context)
+            require(read_set(stage) == materials, "STAGED_BYTES_CHANGED")
+            check()
             inst.publish_noreplace(stage, destination)
             inst.fsync_dir(directory)
 
@@ -161,15 +162,17 @@ def _report(lock, lock_sha, host, rows, session, receipts):
 
 
 @contextmanager
-def _verified(*, prefix, config, request, lock, source=None, cli=None, commit_guard=False):
+def _verified(*, prefix, config, request, lock, source=None, cli=None, application=None, commit_guard=False):
     """Keep the same bytes and catalog lock through the final freshness check."""
+    require(application is None or cli is None, "ARTIFACT_PROFILE_CONFLICT")
     if commit_guard:
         require(cli is not None and source is None, "RECHECK_REQUIRED")
     root = inst.trusted_prefix(prefix)
     directory = root / DIRECTORY
+    config_raw = _input(config) if application is not None else None
     with catalog.provision(root, config) as context:
-        lock_raw = _input(lock)
-        plan, selected, receipts = _selection(context, lock_raw, _input(request))
+        lock_raw, request_raw = _input(lock), _input(request)
+        plan, selected, receipts = _selection(context, lock_raw, request_raw)
         lock_sha = digest(lock_raw)
         destination = directory / lock_sha[7:]
         host = parse(context["host_raw"])
@@ -182,25 +185,42 @@ def _verified(*, prefix, config, request, lock, source=None, cli=None, commit_gu
             source = destination
         else:
             require(not Path(source).is_relative_to(root), "ARTIFACT_SOURCE_OVERLAP")
-        if cli is not None:
+        if cli is not None or application is not None:
             require(receipts and len(receipts) == len(selected), "PUBLICATION_REQUIRED")
-        materials = _read_set(source, selected, cli=cli is not None)
         session = context["preview_session"]
-        if cli is not None:
+        if application is not None:
+            from . import application_eligibility as app
+            app.check_selection(application, selected, receipts)
+            read_set = partial(app.read_set, selected=selected)
+        else:
+            read_set = partial(_read_set, selected=selected, cli=cli is not None)
+        materials = read_set(source)
+        if application is not None:
+            report = app.assess(root, Path(source), plan, lock_sha, materials, host, context, application)
+        elif cli is not None:
             from .cli_eligibility import assess_set
             report = assess_set(root, source, plan, lock_sha, selected, materials, host, session, receipts, cli)
         else:
             rows = [assess(admission, materials[name], host["python_version"])
                     for name, admission in selected.items()]
             report = _report(plan, lock_sha, host, rows, session, receipts)
-        _fresh(context)
+
+        def check():
+            if application is not None:
+                require(_input(request) == request_raw and _input(lock) == lock_raw and _input(config) == config_raw,
+                        "APPLICATION_INPUT_CHANGED")
+                owner = application.publication
+                inst.inspect_parents(root, dict(id=owner.module_id, version=owner.module_version))
+            _fresh(context)
+
+        check()
         if not exists:
-            _commit(directory, destination, materials, selected, context, cli=cli is not None)
-        if source != destination:
-            require(_read_set(destination, selected, cli=cli is not None) == materials, "RETAINED_BYTES_CHANGED")
+            _commit(directory, destination, materials, read_set, check)
+        if application is not None or source != destination:
+            require(read_set(destination) == materials, "RETAINED_BYTES_CHANGED")
 
         def recheck():
-            require(_input(lock) == lock_raw and _read_set(destination, selected, cli=True) == materials,
+            require(_input(lock) == lock_raw and read_set(destination) == materials,
                     "RETAINED_BYTES_CHANGED")
             _fresh(context)
 
@@ -208,12 +228,13 @@ def _verified(*, prefix, config, request, lock, source=None, cli=None, commit_gu
             yield report, materials, recheck
         else:
             yield report, materials, host, receipts
-        _fresh(context)
+        check()
 
 
-def acquire(*, prefix, config, request, lock, source=None, cli=None):
+def acquire(*, prefix, config, request, lock, source=None, cli=None, application=None):
     """Explicit source import, or recheck committed materials with no fallback."""
-    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source, cli=cli) as verified:
+    with _verified(prefix=prefix, config=config, request=request, lock=lock, source=source,
+                   cli=cli, application=application) as verified:
         return verified[0]
 
 
@@ -224,16 +245,27 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--source", type=Path, help="private, complete offline input directory")
     mode.add_argument("--recheck", action="store_true", help="reverify the retained set only")
-    parser.add_argument("--isolated-cli", type=Path, metavar="TARGET_PYTHON",
-                        help="require a published CLI set and probe a pinned empty interpreter environment")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--isolated-cli", type=Path, metavar="TARGET_PYTHON",
+                         help="require a published CLI set and probe a pinned empty interpreter environment")
+    profile.add_argument("--isolated-application", type=Path, metavar="TARGET_PYTHON",
+                         help="require an authenticated application and all locked wheels")
+    parser.add_argument("--application-selection", type=Path, metavar="OWNER_PINS")
     parser.add_argument("--host-id")
     parser.add_argument("--interpreter-sha256")
     parser.add_argument("--cli-policy", action="append", nargs=2, metavar=("ROOT_SHA256", "OWNER_POLICY_SHA256"))
     parser.add_argument("--review-extension-sha256", action="append")
     args = parser.parse_args(argv)
     try:
-        cli = None
-        if args.isolated_cli is not None:
+        cli = application = None
+        if args.isolated_application is not None:
+            from .application_eligibility import from_owner
+            require(args.cli_policy is None and args.review_extension_sha256 is None, "ARTIFACT_PROFILE_CONFLICT")
+            application = from_owner(args.application_selection, args.prefix, args.source,
+                                     args.isolated_application, args.interpreter_sha256, args.host_id)
+        elif args.application_selection is not None:
+            raise Rejected("APPLICATION_MODE_REQUIRED")
+        elif args.isolated_cli is not None:
             from .cli_eligibility import Selection
             cli = Selection(args.isolated_cli, args.interpreter_sha256, args.host_id,
                             args.cli_policy or [], args.review_extension_sha256 or [])
@@ -241,7 +273,7 @@ def main(argv=None):
             require(all(item is None for item in (args.host_id, args.interpreter_sha256, args.cli_policy,
                                                   args.review_extension_sha256)), "CLI_MODE_REQUIRED")
         report = acquire(prefix=args.prefix, config=args.catalog_config, request=args.request,
-                         lock=args.lock, source=args.source, cli=cli)
+                         lock=args.lock, source=args.source, cli=cli, application=application)
         raw = encode(report)
     except Exception as exc:
         # Never disclose paths, package contents or untrusted verifier messages.
