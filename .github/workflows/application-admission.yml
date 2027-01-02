@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: 8315d0f11b4cb788a873e9ad483d924f819b30ee
+          ref: 65e7ea654810f3a1647f1f56707e316869ff07ce
           path: .inputs/registry4k
           persist-credentials: false
       - uses: ./.inputs/core4k/contracts/build-provenance/v0.3.0/applications

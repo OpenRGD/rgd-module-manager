@@ -4,7 +4,7 @@ The optional owner entry point `rgd_module_manager.application_publication.inspe
 
 ## Inputs
 
-- Pin Core #109 at `e655f78a707c26e6ef288b366f224de97cc26dbb` and the existing published pair at `a6829a7341213568519210a4ebfd3ae0a0f14f02`. The test producer uses Registry #24 at `8315d0f11b4cb788a873e9ad483d924f819b30ee` with #22 as the pinned owner verifier. The consumer imports only shared contracts and Manager code.
+- Pin Core #109 at `e655f78a707c26e6ef288b366f224de97cc26dbb` and the existing published pair at `a6829a7341213568519210a4ebfd3ae0a0f14f02`. The test producer uses Registry #24 at `65e7ea654810f3a1647f1f56707e316869ff07ce` with #22 as the pinned owner verifier. The consumer imports only shared contracts and Manager code.
 - Owner-provision a `Selection` with the exact key, namespace, receipt digest, approved policy digest, candidate decision digest and two independent builder policy pins. Maintain those independently of the delivered evidence. The test harness keeps a private, disposable selection file outside all bundles.
 - Provide the original manifest and descriptors, application evidence, producer and lock, ten wheel archives, decision and resolution bytes, policy bytes and both builder envelopes. The current supported evidence selection remains the 4K Profile #9 closure and 4L source resolution.
 
