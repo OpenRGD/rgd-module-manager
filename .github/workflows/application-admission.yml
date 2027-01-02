@@ -1,13 +1,13 @@
-name: MOD-DIST-01D.4K application observation
+name: MOD-DIST-01D.4L installed dependency trust
 on:
   pull_request:
-    paths: ['src/rgd_module_manager/application_review.py', 'tests/application_review.py', 'docs/MOD-DIST-01D.4K.md', '.github/workflows/application-admission.yml']
+    paths: ['src/rgd_module_manager/installed_dependency.py', 'tests/installed_dependency.py', 'docs/MOD-DIST-01D.4L.md', 'src/rgd_module_manager/application_review.py', 'tests/application_review.py', 'docs/MOD-DIST-01D.4K.md', '.github/workflows/application-admission.yml']
 permissions:
   contents: read
 jobs:
   application:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -15,17 +15,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: 6dc425fe9fb4e8400aca14569265a3ad1cd039e0
+          ref: cb673d2136cdad761ca780c87b875c531ca93aa4
           path: .inputs/core4k
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: 338c88b5181d9027e38edf2eeb13ca79f965df2c
+          ref: 9e0ecc711ea7f415961f4d5ea02e4fa9f363e1c1
           path: .inputs/registry4k
           persist-credentials: false
       - uses: ./.inputs/core4k/contracts/build-provenance/v0.3.0/applications
-      - name: Check the real single-root candidate offline in normal and optimized Python
+      - name: Recompute the original Profile closure
         env:
           PIP_NO_INDEX: '1'
           PYTHONDONTWRITEBYTECODE: '1'
@@ -33,22 +33,15 @@ jobs:
           set -euo pipefail
           export PYTHONPATH="$APP_PATH"
           python -B "$APP_REPO/tools/editor_closure_candidate.py" "$APP_WORK"
-          PYTHONPATH="$APP_PATH:$PWD/.inputs/registry4k" python -B - <<'PY'
-          from pathlib import Path
-          import os
-          import application_admission as core
-          from tools.application_intake import review
-          work = Path(os.environ["APP_WORK"])
-          def read(folder):
-              return {f.name: f.read_bytes() for f in (work / folder).iterdir()}
-          result = review(selection_raw=(Path(core.__file__).parent / "applications/profile-9.json").read_bytes(),
-                          producer=(work.parent / "profile-producer-candidate/producer-evidence.json").read_bytes(),
-                          evidence=(work / "closure-evidence.json").read_bytes(),
-                          application_repo=Path(os.environ["APP_REPO"]), companion_repo=Path(os.environ["COMPANION_REPO"]),
-                          reference_wheels=read("reference"), tool_wheels=read("tools"), wheels=read("wheelhouse"),
-                          lock=(work / "requirements.lock").read_bytes())
-          (work / "registry-review.json").write_bytes(result)
-          PY
+      - uses: ./.inputs/registry4k/tests_published/application-trust
+      - name: Compare the isolated installation and repeat after process restart
+        env:
+          PIP_NO_INDEX: '1'
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          test "$(python -IB -c 'import platform; print(platform.python_version())')" = 3.10.22
+          cp "$APP_WORK/test-builds/technical.json" "$APP_WORK/registry-review.json"
           envdir="$(mktemp -d "$RUNNER_TEMP/editor.XXXXXX")"
           python -IB -m venv --without-pip "$envdir"
           python -IB -m pip --python "$envdir/bin/python" install --no-index --no-deps --no-cache-dir --no-compile --require-hashes --find-links "$APP_WORK/wheelhouse" -r "$APP_WORK/requirements.lock"
@@ -57,4 +50,5 @@ jobs:
           export PYTHONPATH="$APP_PATH:$PWD/src"
           for mode in -B -BO; do
             python "$mode" tests/application_review.py
+            python "$mode" tests/installed_dependency.py
           done

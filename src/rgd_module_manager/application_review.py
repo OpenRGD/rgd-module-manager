@@ -61,6 +61,7 @@ def _check_record(path, original, installed):
 def _compare(site, expected):
     """Match exact directory membership. Only read bounded regular owner files."""
     directories = {str(d) for path in expected for d in Path(path).parents if d != Path(".")}
+    inventory = {}
     pending = set(expected)
     site = Path(site)
     require(site.is_absolute() and site.resolve(strict=True) == site, "APPLICATION_SITE")
@@ -97,17 +98,27 @@ def _compare(site, expected):
                     _check_record(name, original, raw)
                 else:
                     require(raw == original, "APPLICATION_CHANGED")
+                inventory[name] = sha256(raw).hexdigest()
 
     root = os.open(site, dir_flags)
     try:
+        identity = os.fstat(root)
         walk(root, "")
     finally:
         os.close(root)
     require(not directories and not pending, "APPLICATION_MISSING")
+    return identity, inventory
 
 
 def observe(*, site, registry_review, materials, selection_raw, wheels, lock):
     """Check selected staged data only. Site and its parents must be under test-owner control."""
+    raw, _, _ = _inspect(site=site, registry_review=registry_review, materials=materials,
+                         selection_raw=selection_raw, wheels=wheels, lock=lock)
+    return raw
+
+
+def _inspect(*, site, registry_review, materials, selection_raw, wheels, lock):
+    """Reuse the checked bytes from the same directory walk for the installed inventory."""
     from application_admission import replay
 
     require(type(registry_review) is bytes and len(registry_review) <= 8192
@@ -131,8 +142,8 @@ def observe(*, site, registry_review, materials, selection_raw, wheels, lock):
                 and expected.keys().isdisjoint(additions), "APPLICATION_COLLISION")
         expected.update(archive)
         expected.update(additions)
-    _compare(site, expected)
-    return encode(dict(schema_version=FORMAT, materials_sha256=MATERIALS, registry_review_sha256=REGISTRY,
+    identity, inventory = _compare(site, expected)
+    raw = encode(dict(schema_version=FORMAT, materials_sha256=MATERIALS, registry_review_sha256=REGISTRY,
                        lock_sha256=review["lock_sha256"], core_inventory_sha256=review["core_inventory_sha256"],
                        application_resources=doc["application"]["resources"], wheel_count=len(archives),
                        producer_materials_sha256=review["producer_materials_sha256"],
@@ -141,3 +152,4 @@ def observe(*, site, registry_review, materials, selection_raw, wheels, lock):
                        release_blockers=review["release_blockers"],
                        release="HOLD", executable_verified=False, build_receipt_issued=False,
                        manager_installed=False, installable=False, runtime_evaluated=False, grants_authority=False))
+    return raw, identity, inventory
