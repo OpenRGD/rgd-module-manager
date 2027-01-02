@@ -3,7 +3,7 @@
 No generic execution API, provider services, arbitrary commands,
 auto-start, auto-restart, PID adoption or physical permission. The trusted
 operator registers a reviewed adapter in-process; CI uses only a synthetic
-passive child. A separate local one-shot profile gates installed CLI status.
+passive child. A separate local one-shot profile gates installed CLI commands.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -107,10 +107,10 @@ class Lifecycle:
         db.execute("INSERT INTO lifecycle_events VALUES (?,?,?,?)",(seq+1,kind,raw,rid))
         self._audit(db)
 
-    def prepare_cli(self,job_id,*,policy):
-        """Review one installed, current, on-demand status operation. No launch."""
+    def prepare_cli(self,job_id,*,policy,profile=None,command_id=None):
+        """Review D.4H status or one exact D.4I command. No launch."""
         from .cli_execution import prepare
-        return prepare(self,job_id,policy)
+        return prepare(self,job_id,policy,profile,command_id)
 
     def run_cli(self,plan_raw):
         """Explicit execution only. Requires fresh local terminal consent."""

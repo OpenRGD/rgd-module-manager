@@ -8,10 +8,10 @@ from rgd_module_manager import cli_sandbox as box
 
 
 def main():
-    box.profile()
+    limits = box.profile()
     with tempfile.TemporaryDirectory() as empty, tempfile.TemporaryFile() as lease:
         args = box._command(Path(sys.argv[1]).resolve(strict=True), Path(empty),
-                            dict(name="empty", target="empty:main"), "3.10.22", lease.fileno())
+                            dict(name="empty", target="empty:main"), "3.10.22", lease.fileno(), ("status",), limits)
         # Only the trusted bootstrap runs, with an empty /payload. Diagnostics
         # are safe here. The runtime supervisor must still withhold both streams.
         result = subprocess.run(args, cwd="/", env={}, pass_fds=(lease.fileno(),),

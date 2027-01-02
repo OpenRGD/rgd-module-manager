@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# D.4F acquisition, D.4G installation and D.4H contained status. Test-only producer preparation uses Registry #18.
+# D.4F acquisition, D.4G installation and D.4H/4I contained CLI commands. Test-only producer preparation uses Registry #18.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 upstream="$(cd "$1" && pwd)"
@@ -55,7 +55,7 @@ export RGD_CAPTURE="$registry/tests_projected/independent-preview.json"
 export PYTHONPATH="$shared/release-admission/v0.1.0:$PAIRED_CONSUMER:$registry:$registry/tests_admission:$registry/tests_published:$registry/tests_ledger:$registry/tests_trust"
 python -B "$build/conformance.py" "$cog" "$work/reference"
 for mode in -B -BO; do
-    for suite in cli_acquisition wheel_install cli_runtime; do
+    for suite in cli_acquisition wheel_install cli_runtime cli_admission; do
         python "$mode" "$root/tests/$suite.py" "$work/observed" "$cog" \
             "$work/reference"/rgd_cognition-*.whl "$work/tools" "$runner/publisher-proofs" \
             "$root" "$upstream/core_published"

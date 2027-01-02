@@ -22,7 +22,7 @@ from wheel_install import WheelCase, fixture
 EXPECTED = "sha256:cfbaa3e341211abd6732e4f56ea7e28e8edeee3b308e7735bc9536c6bc5e3800"
 
 
-class Runtime(WheelCase):
+class RuntimeCase(WheelCase):
     def setUp(self):
         super().setUp()
         args = self.approve()
@@ -48,9 +48,11 @@ class Runtime(WheelCase):
         with patch.object(cli.wheel_review, "terminal_consent"):
             return self.life.run_cli(plan)
 
-    def process(self, boundary, expected_code):
+    def process(self, boundary, expected_code, *, command=None):
         args = [sys.executable, "-BO" if sys.flags.optimize else "-B", Path(__file__).with_name("cli_owner.py"),
                 self.root, fixture.PYTHON, self.jid, boundary]
+        if command is not None:
+            args.append(command)
         ids = []
 
         def answer(data):
@@ -61,7 +63,11 @@ class Runtime(WheelCase):
             self.assertEqual(digest(encode(plan)), hit[2].decode())
             self.assertEqual(plan["run_id"], hit[1].decode())
             self.assertEqual(plan["receipt_sha256"], self.install[0]["receipt_sha256"])
-            self.assertEqual(plan["argv"], ["status"])
+            grant = parse(self.grant.read_bytes())
+            self.assertEqual(plan["argv"], grant["argv"])
+            if command is not None:
+                self.assertEqual(plan["command_id"], command)
+                self.assertEqual(plan["profile_sha256"], grant["profile_sha256"])
             ids.append(plan["run_id"])
             if boundary == "deny":
                 return inst.approval_phrase(self.raw).encode()
@@ -70,6 +76,8 @@ class Runtime(WheelCase):
         self.terminal(args, expected_code, answer)
         return ids[0]
 
+
+class Runtime(RuntimeCase):
     def test_terminal_scope_separate_consent_and_installed_status(self):
         denied = self.process("deny", 80)
         with self.assertRaises(JobError):
@@ -188,13 +196,31 @@ class Runtime(WheelCase):
 class Containment(unittest.TestCase):
     """Test-only, direct probes of the actual worker. No producer registration or policy override."""
 
-    def probe(self, code, *, check=lambda: True, dispatch=lambda: None, lease=None):
+    def probe(self, code, *, check=lambda: True, dispatch=lambda: None, lease=None, limits=None):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "probe.py").write_text("def main():\n" + "\n".join("    " + s for s in code.splitlines()))
             with tempfile.TemporaryFile() as temp:
                 return box.supervise(fixture.PYTHON, root, dict(name="probe", target="probe:main"),
-                                     "3.10.22", temp.fileno() if lease is None else lease, check, dispatch)
+                                     "3.10.22", temp.fileno() if lease is None else lease, check, dispatch,
+                                     argv=("status",), limits=box.profile(limits))
+
+    def test_reduced_kernel_limits_and_output_cap(self):
+        # The READY marker is independent of even a two-byte response budget.
+        limits = dict(address_space_mib=128, cpu_seconds=1, output_bytes=2)
+        code = """
+import mmap
+try:
+    mapping = mmap.mmap(-1, 150 * 1024 * 1024)
+except (OSError, MemoryError):
+    print("x")
+else:
+    mapping.close()
+    print("y")
+"""
+        self.assertEqual(self.probe(code), ("EXITED", b"y\n"))
+        self.assertEqual(self.probe(code, limits=limits), ("EXITED", b"x\n"))
+        self.assertEqual(self.probe("print('xx')", limits=limits), ("OUTPUT_LIMIT", None))
 
     def test_coordinator_survives_owner_descriptor_closure(self):
         with tempfile.NamedTemporaryFile() as path, open(path.name) as owner, open(path.name) as other:
@@ -277,8 +303,7 @@ return 6
                                ("return 9", "EXIT_ERROR")):
             self.assertEqual(self.probe(code), (expected, None))
         wait = "while True:\n    pass"
-        with patch.object(box, "TIMEOUT", 2):
-            self.assertEqual(self.probe(wait), ("TIMEOUT", None))
+        self.assertEqual(self.probe(wait, limits={"wall_seconds": 2}), ("TIMEOUT", None))
         start = []
         self.assertEqual(self.probe(wait, dispatch=lambda: start.append(time.monotonic()),
                                     check=lambda: not start or time.monotonic() - start[0] < 0.3),
