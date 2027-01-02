@@ -23,7 +23,7 @@ def write(path, raw):
     return path
 
 
-class Acquisition(unittest.TestCase):
+class Workspace(unittest.TestCase):
     def setUp(self):
         reader = self.reader = sample.Consumer()
         reader.setUp()
@@ -92,6 +92,8 @@ class Acquisition(unittest.TestCase):
         else:
             return parse(result.stdout)
 
+
+class Acquisition(Workspace):
     def test_complete_set_and_independent_recheck(self):
         with patch.object(app, "read_set", side_effect=AssertionError("premature read")):
             with self.assertRaises(ValueError):
@@ -307,6 +309,138 @@ class Acquisition(unittest.TestCase):
         finally:
             shutil.rmtree(self.prefix / "modules")
         self.assertFalse(self.dest.exists())
+
+
+class ReleaseAdmission(Workspace):
+    def setUp(self):
+        release = sample.WORK / "test-operational"
+        pins = parse((release / "selections.json").read_bytes())
+        for key, value in (("RELEASE", release), ("PINS", pins)):
+            change = patch.object(sample, key, value)
+            change.start()
+            self.addCleanup(change.stop)
+        super().setUp()
+        # The owner selects the extra pin independently of the 23 payload files.
+        self.offline = self.selection
+        owner = app.publication.ReleaseSelection(**vars(self.offline.publication),
+                                               release_decision_sha256=pins["release_decision_sha256"])
+        self.selection = replace(self.selection, publication=owner)
+        self.owner_bytes = encode(dict(schema_version=app.RELEASE_OWNER, grants_authority=False, **vars(owner)))
+        write(self.owner, self.owner_bytes)
+        self.site = Path(os.environ["APP_SITE"])
+        self.registry = (sample.WORK / "registry-review.json").read_bytes()
+
+    def compare(self, **kw):
+        options = dict(self.kw, application=self.selection, registry_review=self.registry, site=self.site)
+        return app.compare_companion(**dict(options, **kw))
+
+    def test_selected_release_and_quiescent_site(self):
+        with self.assertRaises(ValueError):
+            self.acquire()
+        self.update("published")
+        with self.assertRaisesRegex(ValueError, "ARTIFACT_SET_MISSING"):
+            self.compare()
+        result = self.cli("--source", self.source)
+        self.assertEqual(result["schema_version"], app.RELEASE_FORMAT)
+        release = result["publication"]
+        self.assertEqual(release["publication_scope"], "APPLICATION_RELEASE_ADMISSION_ONLY")
+        self.assertEqual(release["release_decision_sha256"], sample.PINS["release_decision_sha256"])
+        self.assertEqual(release["historical_origin"]["filename"], "annotated_doc-0.0.4-py3-none-any.whl")
+        self.assertEqual(release["held_document_disposition"], "RETAIN_OPAQUE_DATA_ONLY")
+        self.assertEqual((result["alternative_approval_count"], result["pending_alternative_count"],
+                          result["held_document_count"], result["pending_held_document_count"]), (7, 0, 1, 0))
+        self.assertEqual(result["reasons"], ["TRUSTED_COMPANION_RECEIPT_REQUIRED",
+                                             "AUTHORIZED_APPLICATION_OPERATION_REQUIRED"])
+        self.assertIs(result["release_admission_verified"], True)
+        self.assertEqual(result["installation_eligibility"], "HOLD")
+        for field in ("operational_approval", "dependency_publishers_verified", "dependency_build_provenance_verified",
+                      "companion_receipt_verified", "build_receipt_issued", "installation_performed",
+                      "isolated_plan_eligible", "runtime_evaluated", "installable", "grants_authority"):
+            self.assertIs(result[field], False)
+        self.assertEqual(len([p for p in self.dest.rglob("*") if p.is_file()]), 23)
+        shutil.rmtree(self.source)
+        self.assertEqual(result, self.cli("--recheck"))
+        raw = self.compare()
+        self.assertEqual(raw, self.compare(expected_observation_sha256=digest(raw)))
+        observed = parse(raw)
+        self.assertEqual((observed["site_files"], observed["installed_core_files"]), (753, 104))
+        self.assertEqual(observed["core_inventory_sha256"],
+                         "sha256:1ff98219182399bf23931965c19cb698ec3a79b0680e2481e109bf1a162d9fab")
+        self.assertEqual(observed["requirement_sha256"], digest(encode(release["companion_requirement"])))
+        self.assertEqual(observed["assessment_sha256"], digest(encode(result)))
+        self.assertEqual(observed["deployment_lock_sha256"], digest(self.lock.read_bytes()))
+        self.assertNotIn(os.fsencode(self.site), raw)
+        for field in ("manager_installed", "companion_receipt_verified", "build_receipt_issued",
+                      "installable", "grants_authority"):
+            self.assertIs(observed[field], False)
+        for material in (raw, encode(result), encode(release["companion_requirement"])):
+            with self.assertRaises(ValueError):
+                installation.request_from_bytes(material)
+        for phase in ("withdrawn", "revoked"):
+            self.update(phase)
+            with self.assertRaises(ValueError):
+                self.compare(expected_observation_sha256=digest(raw))
+            self.cli("--recheck", reject=True)
+            row, = publications.inspect(prefix=self.prefix, config=self.reader.config)["entries"]
+            self.assertEqual(row["publication_receipt_sha256"], sample.PINS["receipt_sha256"])
+            self.assertFalse(row["selectable_as_published"])
+        print("APPLICATION_RELEASE_ADMISSION_PASS test roles, 7 alternatives, 1 opaque, 753 files, 104 Core, HOLD")
+
+    def test_no_downgrade_or_substituted_selection(self):
+        self.update("published")
+        with self.assertRaisesRegex(ValueError, "APPLICATION_POLICY_DRIFT"):
+            self.acquire(publication=self.offline.publication)
+        with self.assertRaisesRegex(ValueError, "APPLICATION_RELEASE_DECISION_PIN"):
+            self.acquire(publication=replace(self.selection.publication,
+                                             release_decision_sha256=sample.PINS["decision_sha256"]))
+        doc = parse(self.owner_bytes)
+        for invalid in (dict(doc, schema_version=app.OWNER), dict(doc, grants_authority=True),
+                        dict(doc, unexpected=True), {k: v for k, v in doc.items() if k != "release_decision_sha256"}):
+            write(self.owner, encode(invalid))
+            self.cli("--source", self.source, reject=True)
+        self.assertFalse(self.dest.exists())
+        write(self.owner, self.owner_bytes)
+        self.acquire()
+        with self.assertRaisesRegex(ValueError, "APPLICATION_RELEASE_REQUIRED"):
+            self.compare(application=self.offline)
+        with self.assertRaises(ValueError):
+            self.reader.update("withdrawn", corrupt=True, host=self.host)
+        with self.assertRaises(ValueError):
+            self.compare()
+
+    def test_site_and_retained_set_must_still_match(self):
+        self.update("published")
+        self.acquire()
+        observed = self.compare()
+        other = self.root / "other"
+        shutil.copytree(self.site, other)
+        with self.assertRaisesRegex(ValueError, "APPLICATION_COMPANION_CHANGED"):
+            self.compare(site=other, expected_observation_sha256=digest(observed))
+        with self.assertRaises(ValueError):
+            self.compare(registry_review=self.registry + b" ")
+        for name in ("openrgd/commands/alive.py", "typer/.agents/skills/typer/SKILL.md"):
+            path = other / name
+            original = path.read_bytes()
+            # Exercise the byte comparison past the existing length bound.
+            path.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+            with self.assertRaisesRegex(ValueError, "APPLICATION_CHANGED"):
+                self.compare(site=other)
+            path.write_bytes(original)
+        (other / "rgd-0.1.1.dist-info/direct_url.json").write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            self.compare(site=other)
+
+        from rgd_module_manager import installed_dependency
+        measure = installed_dependency._measure_site
+
+        def drift(**kw):
+            result = measure(**kw)
+            (self.dest / self.name / "release-policy.json").write_bytes(b"{}")
+            return result
+
+        with patch.object(installed_dependency, "_measure_site", side_effect=drift):
+            with self.assertRaisesRegex(ValueError, "RETAINED_BYTES_CHANGED"):
+                self.compare()
 
 
 if __name__ == "__main__":

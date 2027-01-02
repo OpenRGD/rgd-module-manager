@@ -166,7 +166,7 @@ def _verified(*, prefix, config, request, lock, source=None, cli=None, applicati
     """Keep the same bytes and catalog lock through the final freshness check."""
     require(application is None or cli is None, "ARTIFACT_PROFILE_CONFLICT")
     if commit_guard:
-        require(cli is not None and source is None, "RECHECK_REQUIRED")
+        require((cli is not None or application is not None) and source is None, "RECHECK_REQUIRED")
     root = inst.trusted_prefix(prefix)
     directory = root / DIRECTORY
     config_raw = _input(config) if application is not None else None

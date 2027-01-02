@@ -1,4 +1,4 @@
-name: MOD-DIST-01D.4N authenticated application acquisition
+name: MOD-DIST-01D.4O application release admission
 on:
   pull_request:
     paths:
@@ -8,6 +8,7 @@ on:
       - src/rgd_module_manager/application_eligibility.py
       - tests/application_acquisition.py
       - docs/MOD-DIST-01D.4N.md
+      - docs/MOD-DIST-01D.4O.md
       - src/rgd_module_manager/application_publication.py
       - tests/application_publication.py
       - docs/MOD-DIST-01D.4M.md
@@ -31,13 +32,13 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: e655f78a707c26e6ef288b366f224de97cc26dbb
+          ref: 7862ff61f8665cb883d01d6a1a38841e2a43e381
           path: .inputs/core4k
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: 65e7ea654810f3a1647f1f56707e316869ff07ce
+          ref: bc377df9cc9a17f7e097db744c29d938296b7dcb
           path: .inputs/registry4k
           persist-credentials: false
       - uses: ./.inputs/core4k/contracts/build-provenance/v0.3.0/applications
@@ -63,6 +64,7 @@ jobs:
           python -IB -m pip --python "$envdir/bin/python" install --no-index --no-deps --no-cache-dir --no-compile --require-hashes --find-links "$APP_WORK/wheelhouse" -r "$APP_WORK/requirements.lock"
           python -IB -m pip --python "$envdir/bin/python" check
           export APP_SITE="$envdir/lib/python3.10/site-packages"
+          echo "APP_SITE=$APP_SITE" >> "$GITHUB_ENV"
           export PYTHONPATH="$APP_PATH:$PWD/src"
           for mode in -B -BO; do
             python "$mode" tests/application_review.py
