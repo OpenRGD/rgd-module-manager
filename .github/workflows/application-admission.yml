@@ -15,17 +15,17 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/openrgd
-          ref: eb1a7437914a35112aa2241717e23f497c01bf52
+          ref: 6dc425fe9fb4e8400aca14569265a3ad1cd039e0
           path: .inputs/core4k
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: OpenRGD/rgd-modules
-          ref: 250b7a148d3a08f8c575966d40c83c645d887d10
+          ref: 338c88b5181d9027e38edf2eeb13ca79f965df2c
           path: .inputs/registry4k
           persist-credentials: false
       - uses: ./.inputs/core4k/contracts/build-provenance/v0.3.0/applications
-      - name: Check the real two-root candidate offline in normal and optimized Python
+      - name: Check the real single-root candidate offline in normal and optimized Python
         env:
           PIP_NO_INDEX: '1'
           PYTHONDONTWRITEBYTECODE: '1'
@@ -41,7 +41,8 @@ jobs:
           work = Path(os.environ["APP_WORK"])
           def read(folder):
               return {f.name: f.read_bytes() for f in (work / folder).iterdir()}
-          result = review(selection_raw=(Path(core.__file__).parent / "applications/profile-7.json").read_bytes(),
+          result = review(selection_raw=(Path(core.__file__).parent / "applications/profile-9.json").read_bytes(),
+                          producer=(work.parent / "profile-producer-candidate/producer-evidence.json").read_bytes(),
                           evidence=(work / "closure-evidence.json").read_bytes(),
                           application_repo=Path(os.environ["APP_REPO"]), companion_repo=Path(os.environ["COMPANION_REPO"]),
                           reference_wheels=read("reference"), tool_wheels=read("tools"), wheels=read("wheelhouse"),

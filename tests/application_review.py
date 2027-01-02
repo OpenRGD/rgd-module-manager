@@ -20,17 +20,19 @@ class Observation(unittest.TestCase):
     def setUpClass(cls):
         cls.inputs = dict(registry_review=(WORK / "registry-review.json").read_bytes(),
                           materials=(WORK / "materials.json").read_bytes(),
-                          selection_raw=(Path(core.__file__).parent / "applications/profile-7.json").read_bytes(),
+                          selection_raw=(Path(core.__file__).parent / "applications/profile-9.json").read_bytes(),
                           lock=(WORK / "requirements.lock").read_bytes(),
                           wheels={f.name: f.read_bytes() for f in (WORK / "wheelhouse").iterdir()})
 
     def test_exact_observation(self):
         raw = review.observe(site=SITE, **self.inputs)
         doc = parse(raw)
-        self.assertEqual(digest(raw), "sha256:cde7218eb22efce4c1e0453db5fd88f8643584053258c8e13536d21ef32f6b20")
-        self.assertEqual((doc["wheel_count"], doc["site_files"], len(doc["application_resources"])), (10, 752, 3))
+        self.assertEqual(digest(raw), "sha256:2e27330b5a5140244880039c7f43c2b87c497a75aef4eb8d4aa290e3ece5fa84")
+        self.assertEqual((doc["wheel_count"], doc["site_files"], len(doc["application_resources"])), (10, 753, 3))
         self.assertEqual(doc["release"], "HOLD")
         self.assertIs(doc["payload_verified"], True)
+        self.assertIs(doc["dependency_publishers_verified"], False)
+        self.assertEqual(len(doc["missing_external_publisher_reviews"]), 7)
         for flag in ("manager_installed", "executable_verified", "build_receipt_issued",
                      "installable", "runtime_evaluated", "grants_authority"):
             self.assertIs(doc[flag], False)
@@ -50,10 +52,16 @@ class Observation(unittest.TestCase):
             altered["rgd-0.1.1-py3-none-any.whl"] += b"x"
             review.observe(site=SITE, **dict(self.inputs, wheels=altered))
 
+    def test_previous_same_version_lock_is_ineligible(self):
+        old = (Path(core.__file__).parent / "applications/profile-7.lock").read_bytes()
+        with self.assertRaisesRegex(ValueError, "APPLICATION_LOCK_PIN"):
+            review.observe(site=SITE, **dict(self.inputs, lock=old))
+
     def test_changed_installed_bytes_and_record(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = shutil.copytree(SITE, Path(tmp) / "site")
             for key in (RESOURCE, "openrgd/main.py", "pygments/__init__.py",
+                        "rgd_profile-0.1.0.dist-info/licenses/LICENSE",
                         "rgd-0.1.1.dist-info/METADATA", "rgd-0.1.1.dist-info/RECORD"):
                 path = root / key
                 original = path.read_bytes()

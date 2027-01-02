@@ -15,11 +15,11 @@ import stat
 from proposal import digest, encode_proposal as encode, parse
 from .installation import require
 
-FORMAT = "openrgd.manager-application-observation.v0.1-candidate"
+FORMAT = "openrgd.manager-application-observation.v0.2-candidate"
 # Local review decisions, never supplied by a caller or read from a wheel.
-SELECTION = "sha256:fd087ff8f80a702ec84f259ebc8846a37b368f8cfea1040daf205c8410d2761f"
-MATERIALS = "sha256:88deadd17d1d6ccdc317f9187773d321f0faf8c66e4bf2db48433978112918b1"
-REGISTRY = "sha256:d7153552fbbd9f95287ac088222924d5ac8306aa63af2a542384b69058b7e28f"
+SELECTION = "sha256:5fae1ea624a722dfdf47f369ba96a090fdc670e6b2610d843ee4f115b924efb0"
+MATERIALS = "sha256:1a8c279230a09ae1bcddc038bc7adec41a17ee6ab3a4b3e2671cf6d5157be2e7"
+REGISTRY = "sha256:c361ad754e8d71406612d13d34bd8f419aeef525119129d4e3e4006208730bcf"
 # Pip rewrites RECORD. Allow rows for only these declared wrappers and
 # never traverse them. Their bytes and the interpreter are outside this review.
 WRAPPERS = {"markdown_it_py": "markdown-it", "pygments": "pygmentize",
@@ -119,7 +119,8 @@ def observe(*, site, registry_review, materials, selection_raw, wheels, lock):
             and review["installable_by_manager"] is False, "APPLICATION_REVIEW")
     doc, archives = replay(materials=materials, materials_sha256=MATERIALS, lock=lock, wheels=wheels,
                            selection_raw=selection_raw, selection_sha256=SELECTION)
-    require(doc["companion"]["source_inventory_sha256"] == review["core_inventory_sha256"]
+    require(doc["producer_materials_sha256"] == review["producer_materials_sha256"]
+            and doc["companion"]["source_inventory_sha256"] == review["core_inventory_sha256"]
             and doc["dependencies"]["lock_sha256"] == review["lock_sha256"], "APPLICATION_INPUTS")
     expected = {}
     for archive in archives.values():
@@ -134,6 +135,9 @@ def observe(*, site, registry_review, materials, selection_raw, wheels, lock):
     return encode(dict(schema_version=FORMAT, materials_sha256=MATERIALS, registry_review_sha256=REGISTRY,
                        lock_sha256=review["lock_sha256"], core_inventory_sha256=review["core_inventory_sha256"],
                        application_resources=doc["application"]["resources"], wheel_count=len(archives),
-                       site_files=len(expected), payload_verified=True, release_blockers=review["release_blockers"],
+                       producer_materials_sha256=review["producer_materials_sha256"],
+                       missing_external_publisher_reviews=review["missing_external_publisher_reviews"],
+                       dependency_publishers_verified=False, site_files=len(expected), payload_verified=True,
+                       release_blockers=review["release_blockers"],
                        release="HOLD", executable_verified=False, build_receipt_issued=False,
                        manager_installed=False, installable=False, runtime_evaluated=False, grants_authority=False))
