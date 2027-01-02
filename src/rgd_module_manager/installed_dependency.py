@@ -77,6 +77,21 @@ def _installed_core(materials, files):
     return inventory, len(sources), core["sha256"]
 
 
+def _measure_site(*, site, registry_review, materials, selection_raw, wheels, lock):
+    """One walk for both the earlier dependency review and the release comparison."""
+    observed, root, files = application._inspect(site=site, registry_review=registry_review, materials=materials,
+                                               selection_raw=selection_raw, wheels=wheels, lock=lock)
+    _pin(observed, OBSERVATION, "INSTALLED_OBSERVATION")
+    inventory, count, wheel = _installed_core(materials, files)
+    site = Path(site)
+    require(site.resolve(strict=True) == site and os.path.samestat(root, site.lstat()), "INSTALLED_SITE_CHANGED")
+    binding = digest(encode(dict(path_sha256=digest(os.fsencode(site)), owner=str(root.st_uid),
+                                 device=str(root.st_dev), inode=str(root.st_ino))))
+    return dict(site_binding_sha256=binding, site_files=len(files), site_inventory_sha256=digest(encode(files)),
+                core_inventory_sha256=inventory, installed_core_files=count, core_wheel_sha256=wheel,
+                observation_sha256=digest(observed))
+
+
 def review(*, site, registry_review, materials, selection_raw, wheels, lock, producer, resolution,
            registry_provenance, registry_sha256, policy_pins, proofs):
     """Replay the selected reports, both DSSE statements if present, and every installed byte."""
@@ -88,18 +103,10 @@ def review(*, site, registry_review, materials, selection_raw, wheels, lock, pro
                            materials=materials, materials_sha256=application.MATERIALS, producer=producer,
                            wheels=wheels, lock=lock, policy_pins=policy_pins, proofs=proofs)
     registry, result, owner = _match_report(registry_provenance, paired)
-    observed, root, files = application._inspect(site=site, registry_review=registry_review, materials=materials,
-                                               selection_raw=selection_raw, wheels=wheels, lock=lock)
-    _pin(observed, OBSERVATION, "INSTALLED_OBSERVATION")
-    inventory, count, wheel = _installed_core(materials, files)
-    require(inventory == registry["core_inventory_sha256"], "INSTALLED_COMPANION")
-    site = Path(site)
-    require(site.resolve(strict=True) == site and os.path.samestat(root, site.lstat()), "INSTALLED_SITE_CHANGED")
-    binding = digest(encode(dict(path_sha256=digest(os.fsencode(site)), owner=str(root.st_uid),
-                                 device=str(root.st_dev), inode=str(root.st_ino))))
-    return encode(dict(schema_version=FORMAT, site_binding_sha256=binding, site_files=len(files),
-                       site_inventory_sha256=digest(encode(files)), core_inventory_sha256=inventory,
-                       installed_core_files=count, core_wheel_sha256=wheel, observation_sha256=digest(observed),
+    measured = _measure_site(site=site, registry_review=registry_review, materials=materials,
+                             selection_raw=selection_raw, wheels=wheels, lock=lock)
+    require(measured["core_inventory_sha256"] == registry["core_inventory_sha256"], "INSTALLED_COMPANION")
+    return encode(dict(schema_version=FORMAT, **measured,
                        registry_review_sha256=application.REGISTRY, resolution_sha256=RESOLUTION,
                        registry_provenance_sha256=registry_sha256, provenance_sha256=digest(paired),
                        material_pins=result["material_pins"], lock_sha256=result["lock_sha256"],

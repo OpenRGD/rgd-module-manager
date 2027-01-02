@@ -1,5 +1,5 @@
 """Inert acquisition of a single authenticated application and its exact pure wheel set."""
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import os
 from pathlib import Path
 
@@ -12,6 +12,8 @@ from .artifact_evidence import require
 
 FORMAT = "openrgd.manager-application-eligibility.v0.1-candidate"
 OWNER = "openrgd.manager-application-selection.v0.1-candidate"
+RELEASE_OWNER = "openrgd.manager-application-selection.v0.2-candidate"
+RELEASE_FORMAT = "openrgd.manager-application-eligibility.v0.2-candidate"
 BUILDERS = ("application", "companion")
 PROOFS = ("policy", "attestation")
 METADATA = {"manifest.json", "descriptor.json", "decision.json", "resolution.json", "release-policy.json",
@@ -33,19 +35,25 @@ def from_owner(path, prefix, source, interpreter, interpreter_sha256, host_id):
             and (source is None or not path.is_relative_to(source)), "APPLICATION_OWNER_PATH")
     raw = acquisition._input(path)
     doc = parse(raw)
-    require(type(doc) is dict and doc.pop("schema_version", None) == OWNER
-            and doc.pop("grants_authority", None) is False, "APPLICATION_OWNER_SCOPE")
-    return Selection(interpreter, interpreter_sha256, host_id, publication.Selection(**doc))
+    require(type(doc) is dict and doc.pop("grants_authority", None) is False, "APPLICATION_OWNER_SCOPE")
+    version = doc.pop("schema_version", None)
+    require(version in (OWNER, RELEASE_OWNER), "APPLICATION_OWNER_SCOPE")
+    owner_type = publication.ReleaseSelection if version == RELEASE_OWNER else publication.Selection
+    require(doc.keys() == {item.name for item in fields(owner_type)}, "APPLICATION_OWNER_FIELDS")
+    return Selection(interpreter, interpreter_sha256, host_id, owner_type(**doc))
 
 
 def check_selection(selection, selected, receipts):
     """Refuse an unselected release or mixed graph before opening the inbox."""
-    require(type(selection) is Selection and type(selection.publication) is publication.Selection
+    require(type(selection) is Selection
+            and type(selection.publication) in (publication.Selection, publication.ReleaseSelection)
             and inst.sha_ok(selection.interpreter_sha256) and len(selected) == 1, "APPLICATION_SELECTION")
     owner = selection.publication
     key = owner.module_id, owner.module_version
     require(all(type(v) is str and v for v in vars(owner).values())
             and set(receipts) == {key}, "APPLICATION_RELEASE_SCOPE")
+    if type(owner) is publication.ReleaseSelection:
+        require(inst.sha_ok(owner.release_decision_sha256), "APPLICATION_RELEASE_DECISION_PIN")
     admission, = selected.values()
     receipt = receipts[key]
     require(not admission["dependencies"] and digest(encode(receipt)) == owner.receipt_sha256
@@ -112,11 +120,20 @@ def assess(prefix, source, plan, lock_sha, materials, host, context, selection):
                  artifact_set_sha256=digest(encode({name: inventory})))
     pending = sum(row["decision"] == "OWNER_APPROVAL_REQUIRED" for row in resolution["dependencies"])
     held = sum(row["decision"] == "OWNER_APPROVAL_REQUIRED" for row in resolution["held_documents"])
-    reasons = ["OFFLINE_APPLICATION_CANDIDATE_ONLY", "OPERATIONAL_BUILDER_APPROVAL_REQUIRED"]
-    if pending:
-        reasons.append("ALTERNATIVE_DEPENDENCY_TRUST_APPROVAL_REQUIRED")
-    if held:
-        reasons.append("HELD_DEPENDENCY_DOCUMENT")
+    admitted = type(selection.publication) is publication.ReleaseSelection
+    approvals = resolution["alternative_approval_count"]
+    if admitted:
+        require(release["release_admission_verified"] is True and release["alternative_approval_count"] == pending
+                and held == 1 and release["held_document_disposition"] == "RETAIN_OPAQUE_DATA_ONLY",
+                "APPLICATION_RELEASE_COVERAGE")
+        approvals, pending = pending, 0
+        reasons = []
+    else:
+        reasons = ["OFFLINE_APPLICATION_CANDIDATE_ONLY", "OPERATIONAL_BUILDER_APPROVAL_REQUIRED"]
+        if pending:
+            reasons.append("ALTERNATIVE_DEPENDENCY_TRUST_APPROVAL_REQUIRED")
+        if held:
+            reasons.append("HELD_DEPENDENCY_DOCUMENT")
     reasons.extend(["TRUSTED_COMPANION_RECEIPT_REQUIRED", "AUTHORIZED_APPLICATION_OPERATION_REQUIRED"])
     report = dict(schema_version=FORMAT, **scope, environment_key_sha256=digest(encode(scope)),
                   acquisition="VERIFIED", source_kind="CATALOG_PUBLISHED", publication_committed=True,
@@ -124,12 +141,55 @@ def assess(prefix, source, plan, lock_sha, materials, host, context, selection):
                   artifact_set_bytes=acquisition._size(files), member_count=graph["member_count"],
                   resource_count=len(payload["application"]["resources"]), producer_lock_sha256=graph["lock_sha256"],
                   package_dependencies_resolved=True, target_compatibility_verified=True, host_compatibility_verified=False,
-                  alternative_approval_count=resolution["alternative_approval_count"],
+                  alternative_approval_count=approvals,
                   pending_alternative_count=pending, held_document_count=held, dependency_publishers_verified=False,
                   dependency_build_provenance_verified=False, operational_approval=False, build_receipt_issued=False,
                   candidate_plan_eligible=True, isolated_plan_eligible=False, installation_eligibility="HOLD",
                   reasons=reasons,
                   installation_performed=False, installable=False, runtime_evaluated=False,
                   activation="HOLD", grants_authority=False)
+    if admitted:
+        report.update(schema_version=RELEASE_FORMAT, release_admission_verified=True,
+                      pending_held_document_count=0, companion_receipt_verified=False)
     require(len(encode(report)) <= MAX_METADATA, "APPLICATION_REPORT_LIMIT")
     return report
+
+
+def compare_companion(*, prefix, config, request, lock, application, site, registry_review,
+                      expected_observation_sha256=None):
+    """Compare a quiescent private site to retained release evidence under one catalog lock.
+
+    This observation never claims who installed the site. JobJournal and an
+    authorized InstallationEngine operation are required for an actual receipt.
+    """
+    from .installed_dependency import _measure_site
+
+    require(type(application) is Selection and type(application.publication) is publication.ReleaseSelection,
+            "APPLICATION_RELEASE_REQUIRED")
+    with acquisition._verified(prefix=prefix, config=config, request=request, lock=lock,
+                               application=application, commit_guard=True) as (report, materials, guard):
+        release = report["publication"]
+        requirement = release["companion_requirement"]
+        files, = materials.values()
+        measured = _measure_site(site=site, registry_review=registry_review, materials=files["materials.json"],
+                                 selection_raw=files["selection.json"], wheels=files["wheelhouse"],
+                                 lock=files["requirements.lock"])
+        require(measured["core_inventory_sha256"] == requirement["inventory_sha256"]
+                and measured["installed_core_files"] == requirement["source_count"]
+                and measured["core_wheel_sha256"] == requirement["wheel_sha256"],
+                "APPLICATION_COMPANION_MISMATCH")
+        observation = encode(dict(schema_version="openrgd.manager-application-companion-observation.v0.1-candidate",
+                                  scope="RELEASE_COMPARISON_ONLY", **measured,
+                                  requirement_sha256=digest(encode(requirement)), assessment_sha256=digest(encode(report)),
+                                  publication_receipt_sha256=release["publication_receipt_sha256"],
+                                  release_decision_sha256=release["release_decision_sha256"],
+                                  deployment_lock_sha256=report["lock_sha256"], host_id=report["host_id"],
+                                  prefix_sha256=report["prefix_sha256"], environment_key_sha256=report["environment_key_sha256"],
+                                  installed_payload_verified=True, manager_installed=False, companion_receipt_verified=False,
+                                  build_receipt_issued=False, installation_eligibility="HOLD", installable=False,
+                                  runtime_evaluated=False, grants_authority=False))
+        if expected_observation_sha256 is not None:
+            require(inst.sha_ok(expected_observation_sha256) and digest(observation) == expected_observation_sha256,
+                    "APPLICATION_COMPANION_CHANGED")
+        guard()
+        return observation
