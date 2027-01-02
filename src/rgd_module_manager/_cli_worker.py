@@ -1,10 +1,14 @@
-"""Trusted D.4H bootstrap. Runs inside the empty, read-only bubblewrap root only."""
+"""Trusted on-demand CLI bootstrap. Runs inside the empty, read-only bubblewrap root only."""
 import ctypes as c
 import errno
 import importlib
 import os
 import resource
 import sys
+
+MAX_CPU_SECONDS = 3
+MIN_MEMORY_MIB = 64
+MAX_MEMORY_MIB = 384
 
 
 class Arg(c.Structure):
@@ -49,7 +53,10 @@ def restrict():
 
 
 def main():
-    name, target, version = sys.argv[1:]
+    name, target, version, cpu, memory, *argv = sys.argv[1:]
+    cpu, memory = int(cpu), int(memory)
+    if not (1 <= cpu <= MAX_CPU_SECONDS and MIN_MEMORY_MIB <= memory <= MAX_MEMORY_MIB and argv):
+        raise RuntimeError()
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode
             and sys.implementation.name == "cpython" and sys.platform == "linux"
             and sys.prefix == "/runtime" and os.uname().machine == "x86_64"
@@ -57,10 +64,12 @@ def main():
         raise RuntimeError()
     os.environ.clear()
     os.closerange(3, 65536)
-    for limit, value in ((resource.RLIMIT_AS, 384 << 20), (resource.RLIMIT_CPU, 3),
+    for limit, value in ((resource.RLIMIT_AS, memory << 20), (resource.RLIMIT_CPU, cpu),
                          (resource.RLIMIT_CORE, 0), (resource.RLIMIT_FSIZE, 0),
                          (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_NPROC, 0)):
         resource.setrlimit(limit, (value, value))
+        if resource.getrlimit(limit) != (value, value):
+            raise RuntimeError()
     restrict()
     # Verify a harmless syscall outside the allowlist is now denied.
     try:
@@ -76,7 +85,7 @@ def main():
     # Keep fd 0 at EOF so an import cannot reuse it as a new input stream.
     stdlib = "/runtime/lib/python" + version.rsplit(".", 1)[0]
     sys.path[:] = [stdlib, stdlib + "/lib-dynload", "/payload"]
-    sys.argv[:] = [name, "status"]
+    sys.argv[:] = [name, *argv]
     module, func = target.split(":")
     loaded = importlib.import_module(module)
     if not os.path.realpath(loaded.__file__).startswith("/payload/"):

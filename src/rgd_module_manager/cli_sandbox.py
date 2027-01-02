@@ -1,4 +1,4 @@
-"""Fixed Linux x86-64 on-demand status sandbox. No unsandboxed fallback."""
+"""Fixed Linux x86-64 on-demand CLI sandbox. No unsandboxed fallback."""
 import os
 from pathlib import Path
 import selectors
@@ -8,6 +8,7 @@ import subprocess
 import time
 
 from proposal import digest, encode_proposal as encode
+from ._cli_worker import MAX_CPU_SECONDS, MAX_MEMORY_MIB, MIN_MEMORY_MIB
 from .installation import require, sha_ok
 
 WRAPPER = Path("/usr/bin/bwrap")
@@ -22,31 +23,41 @@ OUTPUT = 16384
 READY = b"READY\n"
 
 
-def _limits():
-    return dict(schema_version="openrgd.cli-readonly-linux.v0.1-candidate",
-                wall_seconds=TIMEOUT, cpu_seconds=3, address_space_mib=384, output_bytes=OUTPUT,
-                network=False, subprocesses=False, writable_filesystem=False)
+PROFILE = "openrgd.cli-readonly-linux.v0.1-candidate"
+BOUNDS = {"wall_seconds": (1, TIMEOUT), "cpu_seconds": (1, MAX_CPU_SECONDS),
+          "address_space_mib": (MIN_MEMORY_MIB, MAX_MEMORY_MIB), "output_bytes": (1, OUTPUT)}
 
 
-def valid_profile(value):
+def _limits(overrides=None):
+    """Only numeric reductions are negotiable. The Linux isolation rules are invariant."""
+    limits = {key: high for key, (_, high) in BOUNDS.items()}
+    for key, value in (overrides or {}).items():
+        require(key in BOUNDS and type(value) is int and BOUNDS[key][0] <= value <= BOUNDS[key][1],
+                "CLI_LIMIT")
+        limits[key] = value
+    return dict(schema_version=PROFILE, **limits, network=False, subprocesses=False, writable_filesystem=False)
+
+
+def valid_profile(value, overrides=None):
     """Audit historical limits and pins without requiring a live host or previous tools."""
     keys = {"worker_sha256", "wrapper_sha256"}
-    return (type(value) is dict and set(value) == set(_limits()) | keys
+    expected = _limits(overrides)
+    return (type(value) is dict and set(value) == set(expected) | keys
             and all(sha_ok(value[k]) for k in keys)
-            and all(encode(value[k]) == encode(v) for k, v in _limits().items()))
+            and all(encode(value[k]) == encode(v) for k, v in expected.items()))
 
 
-def profile():
+def profile(overrides=None):
     """The owner provisions bubblewrap, trusted Python, stdlib and system libraries."""
     require(os.uname().machine == "x86_64" and os.geteuid() != 0 and hasattr(os, "pidfd_open")
             and hasattr(signal, "pidfd_send_signal"), "CLI_HOST")
     for path in (WRAPPER, WORKER):
         st = path.lstat()
         require(stat.S_ISREG(st.st_mode) and not st.st_mode & 0o6022, "CLI_TOOL")
-    return dict(**_limits(), wrapper_sha256=digest(WRAPPER.read_bytes()), worker_sha256=digest(WORKER.read_bytes()))
+    return dict(**_limits(overrides), wrapper_sha256=digest(WRAPPER.read_bytes()), worker_sha256=digest(WORKER.read_bytes()))
 
 
-def _command(executable, site, entry, version, lease):
+def _command(executable, site, entry, version, lease, argv, limits):
     """Only explicit read-only mounts. No /home, /etc, /dev, /proc or host root."""
     short = version.rsplit(".", 1)[0]
     base = executable.parent.parent / "lib"
@@ -72,7 +83,8 @@ def _command(executable, site, entry, version, lease):
     bind(site, "/payload")
     bind(WORKER, "/worker.py")
     return [*args, "--remount-ro", "/", "--", "/runtime/bin/python", "-IBS", "-X", "utf8",
-            "/worker.py", entry["name"], entry["target"], version]
+            "/worker.py", entry["name"], entry["target"], version,
+            str(limits["cpu_seconds"]), str(limits["address_space_mib"]), *argv]
 
 
 def _stop(child, pidfd):
@@ -87,7 +99,7 @@ def _stop(child, pidfd):
     child.wait(timeout=2)
 
 
-def _drain(child, deadline, check, dispatch):
+def _drain(child, deadline, check, dispatch, output_limit):
     """Keep both streams bounded. Only the trusted bootstrap can emit READY before dispatch."""
     ready = False
     output = bytearray()
@@ -110,7 +122,7 @@ def _drain(child, deadline, check, dispatch):
                 if key.fileobj == child.stderr:
                     return "STDERR", None
                 output.extend(block)
-                if len(output) > OUTPUT:
+                if len(output) > (output_limit if ready else len(READY)):
                     return "OUTPUT_LIMIT", None
                 if not ready:
                     if not READY.startswith(output):
@@ -135,16 +147,17 @@ def _drain(child, deadline, check, dispatch):
         return "EXITED", bytes(output)
 
 
-def supervise(executable, site, entry, version, lease, check, dispatch):
+def supervise(executable, site, entry, version, lease, check, dispatch, *, argv, limits):
     """The lifetime file lock also passes to the namespace supervisor, never to the module."""
-    args = _command(executable, site, entry, version, lease)
-    deadline = time.monotonic() + TIMEOUT
+    require(valid_profile(limits, {k: limits[k] for k in BOUNDS}), "CLI_SANDBOX")
+    args = _command(executable, site, entry, version, lease, argv, limits)
+    deadline = time.monotonic() + limits["wall_seconds"]
     child = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                              cwd="/", env={}, close_fds=True, pass_fds=(lease,), bufsize=0)
     pidfd = None
     try:
         pidfd = os.pidfd_open(child.pid)
-        result = _drain(child, deadline, check, dispatch)
+        result = _drain(child, deadline, check, dispatch, limits["output_bytes"])
     finally:
         try:
             _stop(child, pidfd)

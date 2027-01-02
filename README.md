@@ -29,6 +29,8 @@ Implemented:
 
 - [Authorized on-demand CLI execution and containment](docs/MOD-DIST-01D.4H.md) adds a separate local decision to run the installed entry point once with `status`. The Manager checks current publication, consent, integrity and the expected response. No persistent activation or remote launch.
 
+- [Declarative runtime profiles and authorized commands](docs/MOD-DIST-01D.4I.md) let authors describe fixed CLI commands and tighter resource limits for one wheel. Inspect the [example](contracts/cli-runtime/v0.1.0/example.json) offline. Each invocation needs independent owner admission and a fresh terminal decision.
+
 - Explicit local legacy installation candidate: [Installation Engine](docs/INSTALLATION.md). Preview locks remain non-installable. Legacy native helper extraction only; no Console cutover or install CLI.
 
 - Durable local jobs, explicit restart reconciliation and scoped passive adapter lifecycle: [Jobs & Lifecycle](docs/JOBS_LIFECYCLE.md). No automatic retry, startup launch or production provider adapter.
